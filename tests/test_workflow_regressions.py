@@ -215,10 +215,12 @@ class WorkflowRegressions(unittest.TestCase):
         self.write_draft(review=review)
         self.assertEqual(self.run_essay('check')[0],2)
 
-    def test_generated_templates_support_partial_then_complete_adopted_draft(self):
+    def test_skill_templates_support_partial_then_complete_adopted_draft(self):
         self.body='[번호 재입력 제거]\n직원은 반납된 악기의 번호를 직접 입력해야 했습니다. 문제를 확인하고 구조를 바꾼 뒤 결과를 검증했습니다. 악기 바코드로 대여 기록을 찾게 해 직원이 번호를 다시 입력할 일이 사라졌습니다.'
-        plan_source=(self.root/'작성템플릿/자소서_작성설계.md').read_text(encoding='utf-8')
-        draft_source=(self.root/'작성템플릿/자소서_작성본.md').read_text(encoding='utf-8')
+        templates=Path(__file__).resolve().parents[1]/'assets/templates'
+        plan_source=(templates/'자소서_작성설계.md').read_text(encoding='utf-8')
+        draft_source=(templates/'자소서_작성본.md').read_text(encoding='utf-8')
+        self.assertFalse((self.root/'작성템플릿').exists())
         profile=(self.root/'공통자료/경력_프로젝트_소재.md').read_text(encoding='utf-8')
         self.assertNotIn('- 연락처:',profile)
         self.assertNotIn('- 이메일:',profile)
