@@ -10,6 +10,7 @@ import platform
 import string
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -249,6 +250,63 @@ def google_drive_roots() -> list[Path]:
     return unique_paths(roots)
 
 
+def knowledge_locations(root: Path, config: dict[str, Any]) -> dict[str, Any]:
+    """Resolve an explicitly configured shared Wiki without moving any files."""
+    raw = config.get("knowledge_root", ".")
+    if not isinstance(raw, str) or not raw.strip() or "\0" in raw:
+        raise SetupError("knowledge_root는 비어 있지 않은 경로여야 합니다.")
+    knowledge = (root / Path(raw).expanduser()).resolve()
+    if not knowledge.is_dir():
+        raise SetupError(f"설정한 자료 경로에 접근할 수 없습니다: {knowledge}")
+    raw_index = config.get("knowledge_index")
+    index = None
+    if raw_index is not None:
+        if not isinstance(raw_index, str) or not raw_index.strip() or "\0" in raw_index:
+            raise SetupError("knowledge_index는 자료 루트 안의 상대 경로여야 합니다.")
+        index = (knowledge / raw_index).resolve()
+        if Path(raw_index).is_absolute() or not index.is_relative_to(knowledge):
+            raise SetupError("자료 색인은 자료 루트 안에 있어야 합니다.")
+        if not index.is_file():
+            raise SetupError(f"설정한 자료 색인에 접근할 수 없습니다: {index}")
+    return {"root": str(knowledge), "index": str(index) if index else None,
+            "evidence_root": str(knowledge / "증빙서류")}
+
+
+def resolve_material(root: Path, name: str) -> dict[str, str]:
+    config = read_marker(root)
+    if config is None:
+        raise SetupError("설정된 워크스페이스가 아닙니다.")
+    if not name or name in (".", "..") or any(c in name for c in "/\\\0"):
+        raise SetupError("자료 이름은 경로가 아닌 파일명으로 지정하세요.")
+    locations = knowledge_locations(root, config)
+    knowledge = Path(locations["root"])
+    if locations["index"]:
+        try:
+            data = json.loads(Path(locations["index"]).read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("materials"), dict):
+                raise ValueError("지원하지 않는 색인 형식")
+            matches = [value for key, value in data["materials"].items()
+                       if unicodedata.normalize("NFC", key) == unicodedata.normalize("NFC", name)]
+            if len(matches) != 1 or not isinstance(matches[0], str) or not matches[0].strip():
+                raise ValueError("자료 이름이 없거나 중복됨")
+            relative = Path(matches[0])
+            target = (knowledge / relative).resolve()
+            if relative.is_absolute() or not target.is_relative_to(knowledge):
+                raise ValueError("자료 경로가 자료 루트를 벗어남")
+        except (OSError, ValueError, TypeError) as exc:
+            raise SetupError(f"자료 색인을 사용할 수 없습니다: {exc}") from exc
+    else:
+        target = knowledge / "공통자료" / name
+        if not target.is_file() and target.parent.is_dir():
+            matches = [p for p in target.parent.iterdir()
+                       if unicodedata.normalize("NFC", p.name) == unicodedata.normalize("NFC", name)]
+            if len(matches) == 1:
+                target = matches[0]
+    if not target.is_file():
+        raise SetupError(f"자료 파일에 접근할 수 없습니다: {target}")
+    return {"name": unicodedata.normalize("NFC", name), "path": str(target), "knowledge_root": str(knowledge)}
+
+
 def discovery(path: Path) -> dict[str, Any]:
     root = resolved(path)
     if root.exists() and not root.is_dir():
@@ -272,6 +330,7 @@ def discovery(path: Path) -> dict[str, Any]:
         "requested_path": str(root),
         "workspace_root": str(found) if found else None,
         "workspace": inspected,
+        "knowledge": knowledge_locations(configured, inspected["config"]) if configured and inspected.get("status") == "configured" else None,
         "candidates": {
             "local": [str(candidate) for candidate in local_candidates],
             "google_drive": [str(candidate) for candidate in drive_candidates],
@@ -596,6 +655,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     profile_parser.add_argument("--root", required=True, help="설정된 워크스페이스 경로")
     profile_parser.add_argument("--set", dest="profile_status", choices=PROFILE_STATUSES)
 
+    material_parser = subparsers.add_parser("material", help="현재 개인 자료의 실제 위치 조회")
+    material_parser.add_argument("--root", required=True)
+    material_parser.add_argument("--name", required=True, help="자료 색인의 파일명")
+
     integration_parser = subparsers.add_parser(
         "integration-status", help="연결 서비스 상태 확인 또는 변경"
     )
@@ -611,6 +674,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "discover":
             result = discovery(resolved(args.path))
+        elif args.command == "material":
+            result = resolve_material(resolved(args.root), args.name)
         elif args.command == "profile-status":
             root = resolved(args.root)
             if args.profile_status is None:

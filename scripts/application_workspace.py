@@ -7,6 +7,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -101,7 +102,12 @@ def existing_applications(season_root: Path) -> list[tuple[Path, dict[str, Any]]
     result: list[tuple[Path, dict[str, Any]]] = []
     if not season_root.is_dir():
         return result
-    for marker in season_root.glob(f"*/{APPLICATION_MARKER.as_posix()}"):
+    roots = [season_root]
+    roots.extend(path for path in season_root.iterdir()
+                 if unicodedata.normalize("NFC", path.name) == "_지원 안 함" and path.is_dir())
+    markers = [marker for root in roots
+               for marker in root.glob(f"*/{APPLICATION_MARKER.as_posix()}")]
+    for marker in markers:
         application = marker.parent.parent
         identity = read_application_marker(application)
         if identity is not None:
@@ -131,7 +137,7 @@ def choose_application_path(
 ) -> tuple[Path, str]:
     applications = existing_applications(season_root)
     exact = [path for path, current in applications if identity_key(current) == identity_key(identity)]
-    if exact and not new_application:
+    if exact and (not new_application or identity.get("posting_key")):
         if len(exact) > 1:
             raise ApplicationError("같은 식별 정보를 가진 지원 건이 여러 개입니다. 먼저 중복을 정리하세요.")
         return exact[0], "already-configured"
