@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 from essay_rules import check_answers, load_rules, validate_rules
 from validate_essay_checkpoint import load_checkpoint, validate
+from validate_essay_style import SUMMARY
 
 
 VALID_DOCUMENT_STATUSES = {"valid_draft", "partial_draft", "final_candidate"}
@@ -135,6 +137,9 @@ def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = No
             if draft_checkpoint and not draft_errors:
                 required = bool(pre_checkpoint and pre_checkpoint.get("reader_rubric_required") is True)
                 errors.extend(memorable_line_errors(draft_checkpoint, result["answers"], required or require_final_candidate))
+                if pre_checkpoint and not pre_errors and draft_checkpoint.get("document_status") == "final_candidate":
+                    errors.extend(writing_review_errors(pre_checkpoint, draft_checkpoint, result["answers"],
+                                                        require_final_candidate))
         except (OSError, UnicodeError, ValueError) as exc:
             errors.append(f"자소서: 표현 또는 글자 수 검사 실패: {exc}")
     return {
@@ -147,9 +152,52 @@ def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = No
     }
 
 
-def planned_answers(checkpoint: dict[str, Any]) -> list[dict[str, str]]:
-    return [{"id": q["id"], "answer_status": "valid" if q["action"] == "write" else "deferred"}
-            for q in checkpoint["questions"]]
+def planned_answers(checkpoint: dict[str, Any]) -> list[dict[str, Any]]:
+    answers = []
+    for question in checkpoint["questions"]:
+        writing = question["action"] == "write"
+        requirements = question.get("writing_requirements", {}) if writing else {}
+        answers.append({"id": question["id"], "answer_status": "valid" if writing else "deferred",
+                        "nominal_heading_required": requirements.get("nominal_heading_required", False)})
+    return answers
+
+
+def writing_review_errors(plan: dict[str, Any], draft: dict[str, Any], answers: dict[str, str],
+                          require_declaration: bool) -> list[str]:
+    """Match review evidence to this answer using the requirements from the plan."""
+    errors = []
+    reviews = {q["id"]: q.get("reader_review", {}) for q in draft["questions"]}
+    for question in plan["questions"]:
+        if question["action"] != "write":
+            continue
+        identifier = question["id"]
+        requirements = question.get("writing_requirements")
+        if requirements is None:
+            if require_declaration:
+                errors.append(f"{identifier}: 제출 후보는 작성 설계에 writing_requirements가 필요합니다.")
+            continue
+        review = reviews.get(identifier)
+        if not isinstance(review, dict):
+            review = {}
+        answer = answers.get(identifier, "").strip()
+        first, _, rest = answer.partition("\n")
+        has_heading = SUMMARY.fullmatch(first.strip()) is not None
+        if requirements["nominal_heading_required"]:
+            words = first.strip()[1:-1].split() if has_heading else []
+            if not words or review.get("heading_noun") != words[-1]:
+                errors.append(f"{identifier}: heading_noun에 해당 소제목의 실제 마지막 명사 어절이 필요합니다.")
+        prose = rest.strip() if has_heading else answer
+        if question.get("experience_question") is True:
+            line = review.get("memorable_line")
+            if not isinstance(line, str) or not line.strip() or line.strip() not in prose:
+                errors.append(f"{identifier}: 경험의 근거인 memorable_line은 소제목 아래 본문에서 인용해야 합니다.")
+        quote = review.get("application_quote")
+        if requirements["company_application_required"] or quote:
+            # Whole lines also support lists and sentences with internal punctuation.
+            units = prose.splitlines() + re.split(r"(?<=[.!?。！？])\s+|\n+", prose)
+            if not isinstance(quote, str) or not quote.strip() or quote.strip() not in {u.strip() for u in units}:
+                errors.append(f"{identifier}: application_quote에 회사 활용을 설명하는 본문 한 문장이나 한 줄을 인용하세요.")
+    return errors
 
 
 def resolve_limits(checkpoint: dict[str, Any], limits: list[dict[str, Any]] | None,
