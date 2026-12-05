@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import tempfile
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -64,7 +65,7 @@ def artifact_path(application: Path, kind: str, raw: str) -> Path:
     target = Path(raw)
     target = (target if target.is_absolute() else root / target).resolve()
     relative = target.relative_to(root)
-    if not relative.parts or relative.parts[0] != KINDS[kind] or target.suffix.lower() != ".md" or not target.is_file():
+    if not relative.parts or unicodedata.normalize("NFC", relative.parts[0]) != KINDS[kind] or target.suffix.lower() != ".md" or not target.is_file():
         raise ValueError("기준 파일은 해당 지원 건의 올바른 폴더에 있는 Markdown 파일이어야 합니다.")
     return target
 
@@ -130,6 +131,16 @@ def sync(application: Path, service: str, status: str, note: str, scope: str = "
     return record
 
 
+def writing_inputs(application: Path) -> dict[str, str]:
+    """Track the conventional rules file without changing external-sync scope."""
+    directory = application / "01_공고_JD"
+    paths = [p for p in directory.iterdir()
+             if unicodedata.normalize("NFC", p.name) == "자소서_규칙.json"]
+    if len(paths) > 1:
+        raise ValueError("자소서 규칙 파일의 한글 표기가 중복됩니다.")
+    return {"01_공고_JD/자소서_규칙.json": file_digest(paths[0])} if paths else {}
+
+
 def sync_verified(application: Path, service: str, scope: str = "research") -> bool:
     record = load(application)["integrations"].get(scope, {}).get(service, {})
     if record.get("status") != "verified":
@@ -147,6 +158,8 @@ def stage(application: Path, name: str, status: str, evidence: str) -> dict:
     record = {"status": status, "evidence": evidence.strip(), "checked_at": now()}
     if name in {"materials", "writing"}:
         record["snapshot"] = snapshot(application, "research" if name == "materials" else "application")
+    if name == "writing":
+        record["validation_inputs"] = writing_inputs(application)
     state["history"].append({"stage": name, "previous": state["stages"].get(name), "recorded": record})
     state["stages"][name] = record
     save(application, state)
@@ -170,6 +183,8 @@ def status_view(application: Path) -> dict:
             continue
         try:
             unchanged = record.get("snapshot") == snapshot(application, "research" if name == "materials" else "application")
+            if name == "writing":
+                unchanged = unchanged and record.get("validation_inputs", {}) == writing_inputs(application)
         except (OSError, ValueError):
             unchanged = False
         record["effective_status"] = record["status"] if unchanged else "needs_review"
