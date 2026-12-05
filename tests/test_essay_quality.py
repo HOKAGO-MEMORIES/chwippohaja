@@ -220,6 +220,9 @@ class EssayQualityContractTest(unittest.TestCase):
                 return proc.returncode, json.loads(proc.stdout)['errors']
 
             plan, review = plan_v2(), review_v2()
+            plan['questions'][0]['writing_requirements'] = {
+                'nominal_heading_required': False, 'company_application_required': False,
+                'basis': '이 문항은 개선 경험을 묻는다.'}
             self.assertIn('final_candidate', ' '.join(run(plan, review)[1]))
             review['document_status'] = 'final_candidate'
             self.assertIn('memorable_line', ' '.join(run(plan, review)[1]))
@@ -230,6 +233,78 @@ class EssayQualityContractTest(unittest.TestCase):
             legacy = draft_review()
             legacy['document_status'] = 'final_candidate'
             self.assertIn('schema_version', ' '.join(run(pre_draft(), legacy)[1]))
+
+    def test_submission_checks_precommitted_writing_requirements(self):
+        with tempfile.TemporaryDirectory() as temp:
+            plan_path, draft_path = Path(temp) / 'plan.md', Path(temp) / 'draft.md'
+            plan, review = plan_v2(), review_v2()
+            q = plan['questions'][0]
+            review['document_status'] = 'final_candidate'
+            reader = review['questions'][0]['reader_review']
+            evidence = '내용 갱신과 프로그램 배포를 분리했습니다.'
+            application = '상담 기록을 정정할 때도 서비스 전체 배포 없이 반영할 수 있도록 하겠습니다.'
+            reader['memorable_line'] = evidence
+
+            def write(title, *, use=True):
+                plan_path.write_text(checkpoint(plan), encoding='utf-8')
+                prose = evidence + ('\n\n' + application if use else '')
+                draft_path.write_text(f'```text question=1\n{title}\n{prose}\n```\n' + checkpoint(review),
+                                      encoding='utf-8')
+
+            def check(strict=True, rules=None):
+                return essay_check.check_pair(plan_path, draft_path, rules=rules,
+                                              require_final_candidate=strict)['errors']
+
+            title = '[전체 배포 작업 제거]'
+            write(title)
+            self.assertEqual(check(strict=False), [], 'legacy saved candidates stay readable')
+            self.assertIn('writing_requirements', ' '.join(check()))
+            req = q['writing_requirements'] = {
+                'nominal_heading_required': True, 'company_application_required': True,
+                'basis': '강점 문항과 최신 명사형 소제목 선호'}
+            write(title)
+            self.assertIn('heading_noun', ' '.join(check()))
+            self.assertIn('application_quote', ' '.join(check(strict=False)))
+            reader.update(heading_noun='제거', application_quote=application)
+            write(title)
+            self.assertEqual(check(), [])
+            write(title, use=False)
+            self.assertIn('application_quote', ' '.join(check()))
+            reader['application_quote'] = '전체 배포 작업 제거'
+            write(title)
+            self.assertIn('application_quote', ' '.join(check()), 'title alone cannot establish use at work')
+            reader['application_quote'] = '수 있도록'
+            write(title)
+            self.assertIn('application_quote', ' '.join(check()), 'a fragment cannot stand in for the application')
+            reader['application_quote'] = application
+            reader['memorable_line'] = title
+            write(title)
+            self.assertIn('memorable_line', ' '.join(check()), 'title alone cannot evidence an experience')
+            reader['memorable_line'] = evidence
+            write('[배포 절차 개편]')
+            self.assertIn('heading_noun', ' '.join(check()))
+            for bad_title in ('[반복 배포를 없앴습니다]', '[반복 입력을 줄인다.]', ''):
+                write(bad_title)
+                self.assertIn('명사형', ' '.join(essay_check.check_body(plan_path, draft_path)['errors']))
+            req['company_application_required'] = False
+            reader.pop('application_quote')
+            write(title, use=False)
+            self.assertEqual(check(), [], 'experience-only question needs no invented company ending')
+            forbidden = {'1': {'summary': 'forbidden', 'source': '공식 입력 안내'}}
+            write('', use=False)
+            self.assertIn('충돌', ' '.join(check(rules=forbidden)))
+            req['nominal_heading_required'] = False
+            write('', use=False)
+            self.assertEqual(check(rules=forbidden), [])
+
+    def test_invalid_writing_requirements_fail_before_drafting(self):
+        for spec in (None, {}, {'nominal_heading_required': 'false', 'company_application_required': True,
+                                'basis': '문항 원문'}, {'nominal_heading_required': True,
+                                'company_application_required': False, 'basis': ' '}):
+            with self.subTest(spec=spec):
+                plan = plan_v2()
+                plan['questions'][0]['writing_requirements'] = spec
+                self.assertIn('writing_requirements', ' '.join(validate(plan)))
 
     def test_style_rules_malformed_questions_returns_error_without_traceback(self):
         with tempfile.TemporaryDirectory() as temp:

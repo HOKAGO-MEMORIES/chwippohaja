@@ -340,6 +340,8 @@ class WorkflowRegressions(unittest.TestCase):
         q1.update(pre_draft()['questions'][0])
         from test_essay_quality import brief
         q1['writing_brief']=brief()
+        q1['writing_requirements'] = {'nominal_heading_required': True, 'company_application_required': False,
+                                      'basis': '명사형 소제목을 쓰고 문항 1의 개선 과정과 결과를 설명한다.'}
         q1['detail_selection']=['문제와 변경 결과를 남기고 불필요한 구현 상세를 덜어냄']
         q1['evidence_map']=[{'subquestion':q1['subquestions'][0], 'source':'공통자료/사례.md#F1', 'claim':'문제 판단과 구조 개선 및 검증'}]
         q2=copy.deepcopy(q1)
@@ -367,6 +369,7 @@ class WorkflowRegressions(unittest.TestCase):
         q2.update({'action':'write','material_fit':'direct','material_fit_reason':'사용자가 대화와 합의 행동을 확인함',
                    'evidence':['사용자가 확인한 조율 사례'], 'missing_information':[], 'follow_up_questions':[],
                    'evidence_map':[{'subquestion':q2['subquestions'][0],'source':'공통자료/사례.md#F2','claim':'각자의 기준을 확인하고 합의안을 검증함'}]})
+        q2['writing_requirements']['basis'] = '명사형 소제목을 쓰고 문항 2의 실제 소통 경험을 설명한다.'
         q2['writing_brief']={'direct_answer':'서로의 기준을 확인해 합의안을 함께 검증했다.',
                              'context':'팀원마다 합의 기준이 달랐다.',
                              'judgment_action':'각자의 기준을 묻고 합의안을 함께 확인했다.',

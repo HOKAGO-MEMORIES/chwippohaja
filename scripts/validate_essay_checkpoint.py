@@ -198,6 +198,14 @@ def validate_pre_draft(checkpoint: dict[str, Any]) -> list[str]:
             errors.append(f"{identifier}: missing_information은 문자열 배열이어야 합니다.")
             missing = []
         if action == "write":
+            if "writing_requirements" in question:
+                requirements = question["writing_requirements"]
+                if (not isinstance(requirements, dict)
+                        or set(requirements) != {"nominal_heading_required", "company_application_required", "basis"}
+                        or type(requirements["nominal_heading_required"]) is not bool
+                        or type(requirements["company_application_required"]) is not bool
+                        or not nonempty_string(requirements["basis"])):
+                    errors.append(f"{identifier}: writing_requirements에 두 필수 여부와 결정 근거(basis)가 필요합니다.")
             if checkpoint.get("schema_version") == 2:
                 errors.extend(validate_explanation(question.get("writing_brief"),
                               question.get("experience_question") is True, f"{identifier}: writing_brief"))

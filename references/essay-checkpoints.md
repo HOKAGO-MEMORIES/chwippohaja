@@ -28,7 +28,7 @@
 
 버전 2에서는 작성 설계의 `evidence_mapping_required: true`, write 문항의 `writing_brief`와 `detail_selection`, valid 답변의 `reader_review`와 `answer_evidence`를 필수로 검사한다. 이전 템플릿을 사용했더라도 새 문서에서는 이 항목을 추가한다. 과거 버전 1 통과 결과를 새 독해 검토 통과로 보고하지 않는다.
 
-스크립트 실행이 불가능한 환경에서는 같은 기준을 수동 대조하고 본문을 제공한다. 자동 검사·계산 미실행 항목을 명시하고 `validator_run` 등 실행 사실을 임의로 true로 바꾸지 않는다. 수동 내용 검토와 기계 검사 통과는 서로 다른 결과다.
+스크립트 실행이 불가능한 환경에서는 같은 기준을 수동 대조하고 검토용 작업본으로 제공한다. 제출 후보 표시는 통합 검사를 통과한 뒤에 쓴다. 자동 검사·계산 미실행 항목을 명시하고 `validator_run` 등 실행 사실을 임의로 true로 바꾸지 않는다. 수동 내용 검토와 기계 검사 통과는 서로 다른 결과다.
 
 ## 짧은 작성 설명과 독해 검토
 
@@ -45,6 +45,16 @@ write 문항에는 다음 형태를 사용한다. 예시는 가상 사실이며 
   "반복 작업의 전후 변화를 남긴다. 개선 문항의 직접 성과이기 때문이다.",
   "단일 갱신 시간은 뺀다. 이전 시간과 비교되지 않아 속도 개선을 증명하지 못한다."
 ]
+```
+
+새 설계는 각 write 문항에 아래처럼 `writing_requirements`를 작성한다. 두 값은 기업 요구와 사용자 선호를 적용한 결론이며 `basis`에는 문항·선호의 출처와 적용 이유를 적는다. 기업이 소제목을 금지하면 형식 규칙에 금지를 기록하고 명사형 요구는 false로 둔다. 회사 활용 여부는 [문항에 맞는 결말](essay-craft.md#문항에-맞는-결말)로 결정한다.
+
+```json
+"writing_requirements": {
+  "nominal_heading_required": true,
+  "company_application_required": true,
+  "basis": "문항 1은 직무 강점과 활용을 요구하며 현재 작성 선호는 명사형 소제목을 지정한다."
+}
 ```
 
 `direct_answer`는 모든 write 문항에 필요하다. 경험형(`experience_question: true`)에는 `context`, `judgment_action`, `outcome`도 필요하다. 경험형이 아닌 가치관·포부 문항에는 불필요한 과거 사건을 만들지 않고 나머지 필드를 생략할 수 있다. 개인 기준·기업 근거·계획은 해당 하위 질문별 evidence_map으로 구분한다. 보류 문항에는 완성된 설명을 강제하지 않는다.
@@ -175,7 +185,7 @@ python scripts/validate_essay_checkpoint.py 작성설계.md
 
 문서 수준에는 표현과 글자 수 검토 상태를 함께 기록한다.
 
-`content_checks`는 [주장과 문맥](essay-composition.md)의 네 가지 내용 기준과 사실 검토 결과를 기록한다. 소재 적합성은 `question_type_fit_verified`, `material_fit_verified`, 문장과 행동·결과의 연결은 `judgment_action_result_connected`, 처음 읽는 사람의 이해는 `reader_effect_clear`, 직접 요구한 성찰과 경험의 의미·강점·활용은 각각 `reflection_requirement_met`, `experience_meaning_present`에 대응한다. 활용 계획은 `reader_review.summary`의 실제 본문 근거로 설명하고 새 필드를 추가하지 않는다. 기존 필드의 true 값으로 내용 검토를 대신하지 않는다.
+`content_checks`는 [주장과 문맥](essay-composition.md)의 네 가지 내용 기준과 사실 검토 결과를 기록한다. 소재 적합성은 `question_type_fit_verified`, `material_fit_verified`, 문장과 행동·결과의 연결은 `judgment_action_result_connected`, 처음 읽는 사람의 이해는 `reader_effect_clear`, 직접 요구한 성찰과 경험의 의미·강점·활용은 각각 `reflection_requirement_met`, `experience_meaning_present`에 대응한다. 필수 회사 활용은 `reader_review.application_quote`에 그 내용을 설명하는 본문 한 문장 또는 한 줄을 그대로 인용한다. 경험형의 `memorable_line`은 소제목 아래에서 선택한다. 명사형 소제목이 필수면 `reader_review.heading_noun`에 검토한 마지막 명사 어절을 그대로 기록한다. 의미와 명사 여부는 실제 문맥을 읽고 판정한다. 기존 필드의 true 값으로 내용 검토를 대신하지 않는다.
 
 ```json
 "style_review": {
@@ -214,7 +224,7 @@ python scripts/validate_essay_checkpoint.py 작성설계.md
 
 `needs_revision`은 저장할 결과가 아니라 자동 수정과 재검사의 입력이다. 오류를 수정할 수 없고 새로운 사용자 사실이 필요하면 해당 문항을 `deferred`로 바꾸고 이유와 질문을 기록한다. `needs_revision`과 모든 문항이 보류된 `blocked`는 검사 실패로 반환한다.
 
-첫 전체 답변을 사용자에게 제시할 때는 `essay_check.py --require-final-candidate`로 설계와 작성본을 함께 검사한다. 이 검사는 버전 2의 독해 기록을 요구하며 경험형 문항의 `memorable_line`도 본문과 대조한다. 기본 검사는 부분초안과 이전 버전의 작업본을 계속 지원한다.
+첫 전체 답변을 사용자에게 제시할 때는 `essay_check.py --require-final-candidate`로 설계와 작성본을 함께 검사한다. 이 검사는 버전 2의 독해 기록과 작성 문항마다 `writing_requirements`를 요구한다. 경험형의 `memorable_line`, 명사형 제목의 끝 어절, 필수 활용 구절을 해당 답변과 대조한다. 기존 설계를 다시 제출 후보로 검토할 때도 원래 문항과 현재 선호에서 조건을 먼저 복원한다. 기본 검사는 부분초안과 이전 버전의 작업본을 계속 지원한다.
 
 초안 검토 블록만 확인할 때는 다음 명령을 쓴다.
 

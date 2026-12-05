@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from count_essay_characters import COUNT_UNITS, answer_blocks, count_blocks, measure
-from validate_essay_style import analyze, SUMMARY, STRUCTURAL_TOTALS
+from validate_essay_style import analyze, DECLARATIVE_SUMMARY_ENDING, SUMMARY, STRUCTURAL_TOTALS
 
 
 DEFAULT = {"summary": "required", "body": "prose", "unit": "characters",
@@ -80,6 +80,14 @@ def check_answers(source: str, questions: list[dict], limits: list[dict],
         if any(structural[key] for key in STRUCTURAL_TOTALS):
             errors.append(f"자소서 {identifier}번: 대괄호 요약 또는 서술식 본문 구조 검사를 통과하지 못했습니다 "
                           f"(요약 누락 {structural['missing_summaries']}, 개조식 행 {structural['outline_lines']}).")
+        if question.get("nominal_heading_required") is True:
+            title = style["blocks"][0]["summary"]["first_line"]
+            label = title[1:-1].strip()
+            if rule["summary"] == "forbidden":
+                errors.append(f"{identifier}: 금지된 소제목과 명사형 소제목 요구가 충돌합니다. 문항 근거를 확인하세요.")
+            elif (not SUMMARY.fullmatch(title) or not label or DECLARATIVE_SUMMARY_ENDING.search(label)
+                  or label.endswith(("한다", "된다", "했다", "겠다", "었다", "았다", ".", "!", "?"))):
+                errors.append(f"{identifier}: 이 문항은 명사형 대괄호 소제목이 필요합니다.")
         if rule["summary"] == "forbidden" and any(SUMMARY.fullmatch(line.strip()) for line in body.splitlines()):
             errors.append(f"자소서 {identifier}번: 기업 또는 사용자가 금지한 대괄호 소제목이 있습니다.")
         if rule["body"] == "list" and not style["totals"]["outline_lines"]:
