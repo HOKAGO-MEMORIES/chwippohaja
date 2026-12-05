@@ -78,7 +78,8 @@ def check_plan(plan: Path, limits: list[dict[str, Any]] | None = None) -> dict[s
 
 
 def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = None,
-               rules: dict[str, Any] | None = None) -> dict[str, Any]:
+               rules: dict[str, Any] | None = None, *,
+               require_final_candidate: bool = False) -> dict[str, Any]:
     errors: list[str] = []
     pre_checkpoint, pre_errors = validate_checkpoint_file(plan, "pre_draft")
     errors.extend(f"작성 설계: {item}" for item in pre_errors)
@@ -87,6 +88,11 @@ def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = No
     errors.extend(f"자소서: {item}" for item in draft_errors)
     if draft_checkpoint and draft_checkpoint.get("document_status") not in VALID_DOCUMENT_STATUSES:
         errors.append("자소서: 저장 가능한 draft_review 상태가 아닙니다.")
+    if draft_checkpoint and require_final_candidate:
+        if draft_checkpoint.get("document_status") != "final_candidate":
+            errors.append("제출 후보 검사에는 final_candidate 상태가 필요합니다.")
+        if draft_checkpoint.get("schema_version") != 2:
+            errors.append("제출 후보 검사에는 본문 독해 근거를 기록하는 schema_version 2가 필요합니다.")
     if (pre_checkpoint and draft_checkpoint
             and pre_checkpoint.get("schema_version") != draft_checkpoint.get("schema_version")):
         errors.append("작성 설계와 자소서의 체크포인트 schema_version이 다릅니다. 같은 버전으로 검토해야 합니다.")
@@ -128,7 +134,7 @@ def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = No
                 errors.extend(evidence_errors(pre_checkpoint, draft_checkpoint, result["answers"]))
             if draft_checkpoint and not draft_errors:
                 required = bool(pre_checkpoint and pre_checkpoint.get("reader_rubric_required") is True)
-                errors.extend(memorable_line_errors(draft_checkpoint, result["answers"], required))
+                errors.extend(memorable_line_errors(draft_checkpoint, result["answers"], required or require_final_candidate))
         except (OSError, UnicodeError, ValueError) as exc:
             errors.append(f"자소서: 표현 또는 글자 수 검사 실패: {exc}")
     return {
@@ -200,8 +206,8 @@ def memorable_line_errors(draft_checkpoint: dict[str, Any], answers: dict[str, s
                           required_by_plan: bool = False) -> list[str]:
     """The recorded memorable line must be real body text.
 
-    Final candidates must have one only when the document opts in with
-    reader_rubric_required, so drafts written before the rubric still pass.
+    Require it on experience answers for delivery checks or documents using
+    the reader rubric. Ordinary checks keep older documents readable.
     """
     errors: list[str] = []
     final = (draft_checkpoint.get("document_status") == "final_candidate"
@@ -229,7 +235,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, type=Path, help="pre_draft 체크포인트가 있는 작성 설계")
     parser.add_argument("--draft", type=Path, help="draft_review 체크포인트가 있는 작성본. 없으면 설계만 검사")
-    parser.add_argument("--body-only", action="store_true", help="검토 기록 전 본문·형식·분량만 검사 (--draft 필요)")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--body-only", action="store_true", help="검토 기록 전 본문·형식·분량만 검사 (--draft 필요)")
+    scope.add_argument("--require-final-candidate", action="store_true",
+                       help="사용자에게 제시할 전체 제출 후보로 검토됐는지 검사 (--draft 필요)")
     parser.add_argument("--limit", type=parse_limit, action="append", default=[],
                         help="문항ID:최소:최대. 규칙 파일의 min/max보다 우선")
     parser.add_argument("--rules", type=Path, help="문항 ID별 형식·계산·분량 규칙 JSON")
@@ -240,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     args = parse_args(argv)
     try:
+        if args.require_final_candidate and args.draft is None:
+            raise ValueError("--require-final-candidate에는 --draft가 필요합니다.")
         if args.body_only and args.draft is None:
             raise ValueError("--body-only에는 --draft가 필요합니다.")
         if args.draft is not None and args.plan.resolve() == args.draft.resolve():
@@ -257,7 +268,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.draft is None:
             result = check_plan(args.plan, limits)
         else:
-            result = check_pair(args.plan, args.draft, limits, rules)
+            result = check_pair(args.plan, args.draft, limits, rules,
+                                require_final_candidate=args.require_final_candidate)
     except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
         result = {"valid": False, "errors": [str(exc)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))

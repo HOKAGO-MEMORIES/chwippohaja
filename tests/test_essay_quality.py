@@ -205,6 +205,32 @@ class EssayQualityContractTest(unittest.TestCase):
         review['questions'][0]['recommended_issues'] = []
         self.assertEqual(validate(review), [])
 
+    def test_delivery_mode_requires_reviewed_final_candidate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            plan_path, draft_path = Path(temp) / 'plan.md', Path(temp) / 'draft.md'
+            body = '내용 갱신과 프로그램 배포를 분리했습니다.'
+
+            def run(plan, review):
+                plan_path.write_text(checkpoint(plan), encoding='utf-8')
+                draft_path.write_text('```text question=1\n[전체 배포 작업 제거]\n' + body +
+                                      '\n```\n' + checkpoint(review), encoding='utf-8')
+                proc = subprocess.run([sys.executable, essay_check.__file__, '--plan', str(plan_path),
+                                       '--draft', str(draft_path), '--require-final-candidate'],
+                                      capture_output=True, encoding='utf-8')
+                return proc.returncode, json.loads(proc.stdout)['errors']
+
+            plan, review = plan_v2(), review_v2()
+            self.assertIn('final_candidate', ' '.join(run(plan, review)[1]))
+            review['document_status'] = 'final_candidate'
+            self.assertIn('memorable_line', ' '.join(run(plan, review)[1]))
+            review['questions'][0]['reader_review']['memorable_line'] = body
+            self.assertEqual(run(plan, review), (0, []))
+            review['questions'][0]['recommended_issues'] = ['R1: 경험과 결말의 관계 보완']
+            self.assertIn('권장 이슈', ' '.join(run(plan, review)[1]))
+            legacy = draft_review()
+            legacy['document_status'] = 'final_candidate'
+            self.assertIn('schema_version', ' '.join(run(pre_draft(), legacy)[1]))
+
     def test_style_rules_malformed_questions_returns_error_without_traceback(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
