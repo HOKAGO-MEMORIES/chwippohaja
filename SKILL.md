@@ -76,10 +76,10 @@ metadata:
 
 1. **설계**: 직무와 문항을 분해하고 소재를 고른다. [주장과 문맥](references/essay-composition.md)의 기준으로 적합성을 판단하고 pre_draft 체크포인트를 만든다.
 2. **인터뷰**: 경험형 문항에 필요한 판단·의미의 근거가 원본에 없으면 [인터뷰](references/essay-interview.md)로 사용자에게 확인한다. 최대 3개씩 묶어 묻는다.
-3. **작성**: [문장 쓰기](references/essay-craft.md)를 참고해 문항과 선별된 확인 사실, 해당 문항의 사용자 선호·예시로 본문을 쓴다. 체크포인트와 검사 규정은 이 단계에 넣지 않는다.
-4. **검토**: [본문 독자 검토](references/essay-reader-rubric.md)를 제한된 입력으로 수행 → 원본과 사실 대조·수정 및 재독 → `essay_check.py --body-only` 사전 검사 → 실제 결과와 체크포인트 기록 → `essay_check.py` 최종 검사 순서로 진행한다. 고칠 문제가 있으면 작성 패스로 돌아간다.
+3. **작성**: 작성자에게 [문장 쓰기](references/essay-craft.md)와 문항별 주장, 확인된 근거, 최신 작성 선호의 해당 구절을 전달한다. 작성자는 본문을 쓴 뒤 [편집 스킬 선택](references/essay-editing.md)에 따라 사용자가 읽을 순서로 다듬는다.
+4. **검토**: [본문 독자 검토](references/essay-reader-rubric.md)를 제한된 입력으로 수행 → 원본과 사실 대조·수정 및 재독 → `essay_check.py --body-only` 사전 검사 → 실제 결과와 체크포인트 기록 → 전체 제출 후보는 `essay_check.py --require-final-candidate`로 최종 검사한다. 고칠 문제가 있으면 작성 패스로 돌아간다.
 
-문단 연결에는 `non-autoregressive-writing-pass`, 어색한 단어 조합에는 `better-usage`, 한국어 윤문에는 `humanize`를 선택할 수 있다. 별도 설치와 직접 검토 방법은 [편집 스킬 선택](references/essay-editing.md)을 따른다.
+처음 제시하는 전체 초안도 `final_candidate` 기준으로 검토한다. 메인은 독자가 실제로 읽은 주장과 사용자가 강조한 주장을 본문 구절로 대조한다. 확인된 자료로 고칠 수 있는 누락은 제시 전에 수정한다. 필수 사실이 부족한 문항은 보류하고 작성 가능한 부분과 확인할 내용을 구분해 전달한다.
 
 자료로 해결할 수 있는 문제는 스스로 고치고 실제 개인 사실이 부족할 때만 질문한다. 내부 문답 전체를 출력하지 않는다. 체크포인트의 필드 존재나 true 값은 글의 완성도를 증명하지 않는다. 스크립트 실행이 불가능하면 수동 대조 후 본문을 제공하고 자동 검사는 미실행으로 보고한다.
 

@@ -214,7 +214,9 @@ python scripts/validate_essay_checkpoint.py 작성설계.md
 
 `needs_revision`은 저장할 결과가 아니라 자동 수정과 재검사의 입력이다. 오류를 수정할 수 없고 새로운 사용자 사실이 필요하면 해당 문항을 `deferred`로 바꾸고 이유와 질문을 기록한다. `needs_revision`과 모든 문항이 보류된 `blocked`는 검사 실패로 반환한다.
 
-초안 검토 블록도 같은 명령으로 검사한다.
+첫 전체 답변을 사용자에게 제시할 때는 `essay_check.py --require-final-candidate`로 설계와 작성본을 함께 검사한다. 이 검사는 버전 2의 독해 기록을 요구하며 경험형 문항의 `memorable_line`도 본문과 대조한다. 기본 검사는 부분초안과 이전 버전의 작업본을 계속 지원한다.
+
+초안 검토 블록만 확인할 때는 다음 명령을 쓴다.
 
 ```bash
 python scripts/validate_essay_checkpoint.py 자소서.md
