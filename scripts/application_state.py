@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sys
@@ -13,6 +12,11 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+if __package__:
+    from .application_readiness import file_digest, form_review
+else:
+    from application_readiness import file_digest, form_review
 
 STATE = Path("01_공고_JD") / ".application-state.json"
 KINDS = {"posting_analysis": "01_공고_JD", "company_research": "01_공고_JD",
@@ -24,10 +28,6 @@ STAGES = {"materials": {"pending", "partial", "ready"},
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def file_digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def load(application: Path) -> dict[str, Any]:
@@ -83,7 +83,15 @@ def select(application: Path, kind: str, raw: str, note: str) -> dict[str, Any]:
     state["history"].append({"kind": kind, "previous": previous, "selected": record})
     state["current_artifacts"][kind] = record
     if kind in {"essay", "application"}:
-        state["stages"].pop("writing", None)
+        writing = state["stages"].get("writing", {})
+        independent = (
+            (kind == "application" and writing.get("scope") == "essay")
+            or (kind == "essay" and writing.get("scope") == "application"
+                and "essay" not in writing.get("form_inputs", {})
+                and writing.get("status") == "final_candidate")
+        )
+        if not independent:
+            state["stages"].pop("writing", None)
     else:
         state["stages"].pop("materials", None)
     save(application, state)
@@ -108,7 +116,12 @@ def current(application: Path, kind: str, fallback: list[Path] | None = None) ->
 def snapshot(application: Path, scope: str) -> dict[str, str]:
     application = application.expanduser().resolve()
     patterns = {"posting_analysis": "*공고분석*.md", "company_research": "*기업리서치*.md"}
-    kinds = patterns if scope == "research" else KINDS
+    kinds = {
+        "research": tuple(patterns),
+        "essay_writing": (*patterns, "essay"),
+        "application_writing": (*patterns, "application"),
+        "application": tuple(KINDS),
+    }[scope]
     result = {}
     for kind in kinds:
         fallback = sorted((application / "01_공고_JD").glob(patterns[kind])) if kind in patterns else []
@@ -151,15 +164,38 @@ def sync_verified(application: Path, service: str, scope: str = "research") -> b
         return False
 
 
-def stage(application: Path, name: str, status: str, evidence: str) -> dict:
+def check_form(application: Path, raw: str | None = None) -> dict:
+    try:
+        draft = artifact_path(application, "application", raw) if raw else current(application, "application")
+    except (OSError, ValueError, RuntimeError):
+        return {"status": "needs_review", "issues": ["지원서 작성본의 위치·선택 이후 변경을 확인하세요."],
+                "manual": [], "inputs": {}}
+    return form_review(application, draft, lambda: current(application, "essay"))
+
+
+def stage(application: Path, name: str, status: str, evidence: str, scope: str | None = None) -> dict:
     if name not in STAGES or status not in STAGES[name] or not evidence.strip():
         raise ValueError("단계에 맞는 상태와 확인 근거가 필요합니다.")
     state = load(application)
     record = {"status": status, "evidence": evidence.strip(), "checked_at": now()}
-    if name in {"materials", "writing"}:
-        record["snapshot"] = snapshot(application, "research" if name == "materials" else "application")
+    if scope is not None and (name != "writing" or scope not in {"essay", "application"}):
+        raise ValueError("작성 범위는 writing 단계에서만 지정할 수 있습니다.")
+    if name == "materials":
+        record["snapshot"] = snapshot(application, "research")
     if name == "writing":
-        record["validation_inputs"] = writing_inputs(application)
+        scope = scope or ("application" if "application" in state["current_artifacts"] else "essay")
+        record["scope"] = scope
+        if status in {"valid_draft", "final_candidate"} and not current(application, scope):
+            raise ValueError("이 작성 범위의 기준 파일을 먼저 선택하세요.")
+        if scope == "application":
+            review = check_form(application)
+            if status == "final_candidate" and review["status"] != "ready":
+                reasons = review["issues"] + review["manual"]
+                raise ValueError("지원서 제출 후보 보류: " + ", ".join(reasons))
+            record["form_inputs"] = review["inputs"]
+        record["snapshot"] = snapshot(application, scope + "_writing")
+        uses_rules = scope == "essay" or "essay" in record.get("form_inputs", {})
+        record["validation_inputs"] = writing_inputs(application) if uses_rules else {}
     state["history"].append({"stage": name, "previous": state["stages"].get(name), "recorded": record})
     state["stages"][name] = record
     save(application, state)
@@ -168,6 +204,7 @@ def stage(application: Path, name: str, status: str, evidence: str) -> dict:
 
 def status_view(application: Path) -> dict:
     state = load(application)
+    state["form_readiness"] = check_form(application)
     state["current_checks"] = {}
     for kind in state["current_artifacts"]:
         try:
@@ -182,9 +219,24 @@ def status_view(application: Path) -> dict:
         if name == "submission":
             continue
         try:
-            unchanged = record.get("snapshot") == snapshot(application, "research" if name == "materials" else "application")
+            scope = record.get("scope")
+            snapshot_scope = "research" if name == "materials" else "application"
+            if name == "writing" and scope in {"essay", "application"}:
+                snapshot_scope = scope + "_writing"
+            unchanged = record.get("snapshot") == snapshot(application, snapshot_scope)
             if name == "writing":
-                unchanged = unchanged and record.get("validation_inputs", {}) == writing_inputs(application)
+                uses_rules = scope != "application" or "essay" in record.get("form_inputs", {})
+                rules = writing_inputs(application) if uses_rules else {}
+                unchanged = unchanged and record.get("validation_inputs", {}) == rules
+                if scope == "application" or (not scope and "application" in state["current_artifacts"]):
+                    review = state["form_readiness"]
+                    unchanged = unchanged and record.get("form_inputs") == review["inputs"]
+                    if record["status"] == "final_candidate":
+                        unchanged = unchanged and review["status"] == "ready"
+                elif not scope:
+                    record["scope"] = "essay" if "essay" in state["current_artifacts"] else "unknown"
+                    if record["scope"] == "unknown" and record["status"] == "final_candidate":
+                        unchanged = False
         except (OSError, ValueError):
             unchanged = False
         record["effective_status"] = record["status"] if unchanged else "needs_review"
@@ -197,7 +249,7 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("select", "sync", "stage", "status"):
+    for name in ("select", "sync", "stage", "status", "check-form"):
         sub = commands.add_parser(name)
         sub.add_argument("--application", type=Path, required=True)
         if name == "select":
@@ -209,7 +261,10 @@ def main(argv=None) -> int:
             sub.add_argument("--status", choices=("pending", "verified"), required=True)
             sub.add_argument("--scope", choices=("research", "application"), default="research")
             sub.add_argument("--note", required=True)
+        elif name == "check-form":
+            sub.add_argument("--file", help="채택 전 검사할 회사별 지원서 작성본")
         elif name == "stage":
+            sub.add_argument("--scope", choices=("essay", "application"))
             sub.add_argument("--stage", choices=STAGES, required=True)
             sub.add_argument("--status", required=True)
             sub.add_argument("--evidence", required=True)
@@ -221,11 +276,13 @@ def main(argv=None) -> int:
         elif args.command == "sync":
             result = sync(application, args.service, args.status, args.note, args.scope)
         elif args.command == "stage":
-            result = stage(application, args.stage, args.status, args.evidence)
+            result = stage(application, args.stage, args.status, args.evidence, args.scope)
+        elif args.command == "check-form":
+            result = check_form(application, args.file)
         else:
             result = status_view(application)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
+        return int(args.command == "check-form" and result["status"] != "ready")
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
