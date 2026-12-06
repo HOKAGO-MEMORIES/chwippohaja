@@ -290,6 +290,8 @@ def validate_draft_review(checkpoint: dict[str, Any]) -> list[str]:
             errors.append(f"{identifier}: reflection_required는 boolean이어야 합니다.")
 
         if answer_status == "valid":
+            if question.get("missing_information", []) != []:
+                errors.append(f"{identifier}: valid 문항의 missing_information은 비어 있어야 합니다. 미확정 필수 사실을 확인하거나 문항을 보류하세요.")
             if checkpoint.get("schema_version") == 2:
                 errors.extend(validate_reader_review(question))
                 links = question.get("answer_evidence")
