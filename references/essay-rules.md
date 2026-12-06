@@ -4,7 +4,7 @@
 
 ## 기본값과 예외
 
-기본값은 자연스러운 대괄호 핵심 요약, 서술식 본문, 공백 포함 문자 수와 LF 줄바꿈이다. 요약은 명사형과 문장형 모두 허용한다. 기업이나 사용자가 소제목을 금지하거나 목록 답변을 요구하면 그 요구를 따른다.
+기본값은 첫 줄의 대괄호 소제목, 서술식 본문, 공백 포함 문자 수와 LF 줄바꿈이다. `summary`는 소제목의 필수·선택·금지를 나타낸다. 제목의 내용과 어미는 [문항과 사용자 선호에 따른 작성 기준](essay-craft.md#형식-기본값)을 따른다. 기업이나 사용자가 소제목을 금지하거나 목록 답변을 요구하면 그 요구를 따른다.
 
 지원 건의 `01_공고_JD/자소서_규칙.json`에 문항 ID를 키로 기록한다. 기본값을 그대로 쓰는 문항은 생략할 수 있다. 기본값과 다른 규칙에는 공식 안내의 URL·문서 위치 또는 사용자의 명시적 요구를 `source`로 기록한다.
 
@@ -60,7 +60,7 @@ python scripts/validate_essay_style.py --strict --rules "자소서_규칙.json" 
 python scripts/count_essay_characters.py --json --unit utf8_bytes --line-endings lf "자소서.md"
 ```
 
-`characters`와 `bytes`는 원래 값이고 `measured`가 선택한 규칙의 계산 결과다. `essay_check.py`도 `measured`를 규칙의 `min`, `max` 또는 `--limit` 값과 비교한다. 요약과 실제 입력할 소제목은 답변 블록에 포함해 계산한다.
+`characters`와 `bytes`는 원래 값이고 `measured`가 선택한 규칙의 계산 결과다. `essay_check.py`도 `measured`를 규칙의 `min`, `max` 또는 `--limit` 값과 비교한다. 입력할 소제목이 있으면 답변 블록 첫 줄에 포함해 한 번 계산한다.
 
 ## 답변과 문항 연결
 
@@ -68,7 +68,7 @@ python scripts/count_essay_characters.py --json --unit utf8_bytes --line-endings
 
 ````markdown
 ```text question=1
-[핵심 요약 문구]
+[문항에 맞는 소제목]
 확인된 근거로 작성한 답변 본문
 ```
 ````
