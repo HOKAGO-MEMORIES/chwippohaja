@@ -42,6 +42,19 @@ def load_rules(path: Path | None, identifiers: list[str]) -> dict[str, Any]:
     return validate_rules(json.loads(path.read_text(encoding="utf-8")) if path else {}, identifiers)
 
 
+def split_heading(answer: str) -> tuple[str, str]:
+    """Separate the optional first-line heading from the text a reader can cite."""
+    answer = answer.strip()
+    first, _, rest = answer.partition("\n")
+    if SUMMARY.fullmatch(first.strip()):
+        return first.strip(), rest.strip()
+    return "", answer
+
+
+def has_answer_text(value: Any) -> bool:
+    return isinstance(value, str) and any(char.isalnum() for char in value)
+
+
 def check_answers(source: str, questions: list[dict], limits: list[dict],
                   rules: dict[str, Any]) -> dict[str, Any]:
     errors: list[str] = []
@@ -69,6 +82,9 @@ def check_answers(source: str, questions: list[dict], limits: list[dict],
         if identifier not in mapped or identifier not in limits_by_id:
             continue
         body = mapped[identifier]
+        _, prose = split_heading(body)
+        if not has_answer_text(prose):
+            errors.append(f"자소서 {identifier}번: 소제목을 제외한 답변 본문에 글자나 숫자가 필요합니다.")
         rule = {**DEFAULT, **rules.get(identifier, {})}
         style = analyze(body, plain=True, require_summary=rule["summary"] == "required")
         style_blocks.append({**style["blocks"][0], "id": identifier})

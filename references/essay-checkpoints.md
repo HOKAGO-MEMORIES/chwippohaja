@@ -167,6 +167,8 @@ python scripts/validate_essay_checkpoint.py 작성설계.md
 }
 ```
 
+필수 답변의 근거가 되는 개인 사실이 미확인이면 `missing_information`에 적고 해당 문항을 보류한다. 확인할 질문은 `follow_up_questions`에 둔다. 문안이 이미 충분하면 표현이나 강조를 고르기 위한 선택 질문만 남아 있어도 제출 후보로 검토할 수 있다.
+
 보류한 문항에는 답변을 만들지 않는다.
 
 ```json

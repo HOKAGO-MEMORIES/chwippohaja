@@ -46,10 +46,9 @@
 
 ## 동일 규칙으로 검사
 
-기록 전에는 `essay_check.py --body-only`로 본문을 검사하고 실제 결과를 기록한 뒤 기본 모드로 최종 검사한다. 두 단계와 표현 검사에 같은 규칙 파일을 전달한다. 규칙 파일을 고쳤다면 설계와 작성본 검사를 처음부터 다시 실행한다.
+본문 사전 검사, 중간 저장, 전체 제출 후보의 명령은 [작성 절차의 형식·분량 검사](essay-workflow.md#본문과-제출-후보-검사)를 따른다. 각 단계와 표현 검사에 같은 규칙 파일을 전달한다. 규칙 파일을 고쳤다면 설계와 작성본 검사를 다시 실행한다.
 
 ```bash
-python scripts/essay_check.py --plan "작성설계.md" --draft "자소서_작성본.md" --rules "자소서_규칙.json"
 python scripts/validate_essay_style.py --strict --rules "자소서_규칙.json" "자소서_작성본.md"
 ```
 

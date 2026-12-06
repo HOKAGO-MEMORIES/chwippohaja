@@ -14,9 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from essay_rules import check_answers, load_rules, validate_rules
+from essay_rules import check_answers, has_answer_text, load_rules, split_heading, validate_rules
 from validate_essay_checkpoint import load_checkpoint, validate
-from validate_essay_style import SUMMARY
 
 
 VALID_DOCUMENT_STATUSES = {"valid_draft", "partial_draft", "final_candidate"}
@@ -179,23 +178,20 @@ def writing_review_errors(plan: dict[str, Any], draft: dict[str, Any], answers: 
         review = reviews.get(identifier)
         if not isinstance(review, dict):
             review = {}
-        answer = answers.get(identifier, "").strip()
-        first, _, rest = answer.partition("\n")
-        has_heading = SUMMARY.fullmatch(first.strip()) is not None
+        heading, prose = split_heading(answers.get(identifier, ""))
         if requirements["nominal_heading_required"]:
-            words = first.strip()[1:-1].split() if has_heading else []
+            words = heading[1:-1].split()
             if not words or review.get("heading_noun") != words[-1]:
                 errors.append(f"{identifier}: heading_noun에 해당 소제목의 실제 마지막 명사 어절이 필요합니다.")
-        prose = rest.strip() if has_heading else answer
         if question.get("experience_question") is True:
             line = review.get("memorable_line")
-            if not isinstance(line, str) or not line.strip() or line.strip() not in prose:
-                errors.append(f"{identifier}: 경험의 근거인 memorable_line은 소제목 아래 본문에서 인용해야 합니다.")
+            if not isinstance(line, str) or not line.strip():
+                errors.append(f"{identifier}: 경험의 근거인 memorable_line을 본문에서 인용해야 합니다.")
         quote = review.get("application_quote")
         if requirements["company_application_required"] or quote:
             # Whole lines also support lists and sentences with internal punctuation.
             units = prose.splitlines() + re.split(r"(?<=[.!?。！？])\s+|\n+", prose)
-            if not isinstance(quote, str) or not quote.strip() or quote.strip() not in {u.strip() for u in units}:
+            if not has_answer_text(quote) or quote.strip() not in {u.strip() for u in units}:
                 errors.append(f"{identifier}: application_quote에 회사 활용을 설명하는 본문 한 문장이나 한 줄을 인용하세요.")
     return errors
 
@@ -242,10 +238,10 @@ def evidence_errors(pre_checkpoint: dict[str, Any], draft_checkpoint: dict[str, 
         if not isinstance(links, list) or not links:
             errors.append(f"{question['id']}: 답변 구절과 출처의 연결이 필요합니다.")
             continue
+        _, prose = split_heading(answers.get(question["id"], ""))
         for link in links:
-            if (not isinstance(link, dict) or not isinstance(link.get("quote"), str)
-                    or not link["quote"].strip() or link.get("source") not in sources
-                    or link["quote"] not in answers.get(question["id"], "")):
+            if (not isinstance(link, dict) or not has_answer_text(link.get("quote"))
+                    or link.get("source") not in sources or link["quote"] not in prose):
                 errors.append(f"{question['id']}: 근거 출처 또는 실제 답변 인용 구절이 일치하지 않습니다.")
     return errors
 
@@ -266,8 +262,9 @@ def memorable_line_errors(draft_checkpoint: dict[str, Any], answers: dict[str, s
         review = question.get("reader_review")
         line = review.get("memorable_line") if isinstance(review, dict) else None
         if isinstance(line, str) and line.strip():
-            if line.strip() not in answers.get(question["id"], ""):
-                errors.append(f"{question['id']}: memorable_line이 실제 답변 본문에 없습니다.")
+            _, prose = split_heading(answers.get(question["id"], ""))
+            if not has_answer_text(line) or line.strip() not in prose:
+                errors.append(f"{question['id']}: memorable_line에는 실제 답변 본문에서 인용한 구절이 필요합니다.")
         elif final and question.get("experience_question") is True:
             errors.append(f"{question['id']}: final_candidate의 경험형 답변에는 본문에서 옮긴 memorable_line이 필요합니다.")
     return errors

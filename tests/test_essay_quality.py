@@ -93,6 +93,48 @@ class EssayQualityContractTest(unittest.TestCase):
         plan['document_status'] = 'ready_partial'
         self.assertEqual(validate(plan), [])
 
+    def test_pending_facts_block_valid_answers_but_optional_questions_do_not(self):
+        plan, review = plan_v2(), review_v2()
+        review['document_status'] = 'final_candidate'
+        for record in (plan, review):
+            with self.subTest(phase=record['phase']):
+                question = record['questions'][0]
+                question['follow_up_questions'] = ['같은 의미의 다른 표현을 선호하나요?']
+                self.assertEqual(validate(record), [])
+                question['missing_information'] = ['해당 성과에 대한 본인 기여 미확인']
+                self.assertIn('미확정', ' '.join(validate(record)))
+
+    def test_non_experience_answer_needs_prose_and_quotes_from_that_prose(self):
+        plan, review = plan_v2(), review_v2()
+        review['document_status'] = 'final_candidate'
+        p, q = plan['questions'][0], review['questions'][0]
+        p['experience_question'] = q['experience_question'] = False
+        p['writing_requirements'] = {'nominal_heading_required': False,
+                                     'company_application_required': False,
+                                     'basis': '기업 지정 형식에 따라 선택 기준을 답한다.'}
+        with tempfile.TemporaryDirectory() as temp:
+            plan_path, draft_path = Path(temp)/'plan.md', Path(temp)/'draft.md'
+            plan_path.write_text(checkpoint(plan), encoding='utf-8')
+
+            def check(answer, quote, rule=None):
+                q['answer_evidence'][0]['quote'] = quote
+                draft_path.write_text(f'```text question=1\n{answer}\n```\n' + checkpoint(review),
+                                      encoding='utf-8')
+                return essay_check.check_pair(plan_path, draft_path, rules=rule,
+                                              require_final_candidate=True)['errors']
+
+            for answer in ('[동료 피드백]', '[동료 피드백]\n…'):
+                errors = ' '.join(check(answer, '동료 피드백'))
+                self.assertIn('소제목을 제외한 답변 본문', errors)
+                self.assertIn('인용 구절', errors)
+                self.assertFalse(essay_check.check_body(plan_path, draft_path)['valid'])
+            for quote in ('동료 피드백', '.'):
+                self.assertIn('인용 구절', ' '.join(check('[동료 피드백]\n협업.', quote)))
+            self.assertEqual(check('[동료 피드백]\n협업.', '협업'), [])
+            self.assertEqual(check('0', '0', {'1': {'summary': 'forbidden', 'source': '공식 양식'}}), [])
+            self.assertEqual(check('- 협업', '협업', {'1': {'summary': 'optional', 'body': 'list',
+                                                        'source': '공식 양식'}}), [])
+
     def test_true_checkboxes_cannot_replace_reader_review(self):
         review = review_v2()
         del review['questions'][0]['reader_review']
@@ -245,9 +287,9 @@ class EssayQualityContractTest(unittest.TestCase):
             application = '상담 기록을 정정할 때도 서비스 전체 배포 없이 반영할 수 있도록 하겠습니다.'
             reader['memorable_line'] = evidence
 
-            def write(title, *, use=True):
+            def write(title, *, use=True, application_text=application):
                 plan_path.write_text(checkpoint(plan), encoding='utf-8')
-                prose = evidence + ('\n\n' + application if use else '')
+                prose = evidence + ('\n\n' + application_text if use else '')
                 draft_path.write_text(f'```text question=1\n{title}\n{prose}\n```\n' + checkpoint(review),
                                       encoding='utf-8')
 
@@ -276,10 +318,16 @@ class EssayQualityContractTest(unittest.TestCase):
             reader['application_quote'] = '수 있도록'
             write(title)
             self.assertIn('application_quote', ' '.join(check()), 'a fragment cannot stand in for the application')
+            reader['application_quote'] = '.'
+            write(title, application_text='.')
+            self.assertIn('application_quote', ' '.join(check()), 'punctuation alone is not an application quote')
             reader['application_quote'] = application
             reader['memorable_line'] = title
             write(title)
             self.assertIn('memorable_line', ' '.join(check()), 'title alone cannot evidence an experience')
+            reader['memorable_line'] = '.'
+            write(title)
+            self.assertIn('memorable_line', ' '.join(check()), 'punctuation alone cannot evidence an experience')
             reader['memorable_line'] = evidence
             write('[배포 절차 개편]')
             self.assertIn('heading_noun', ' '.join(check()))
