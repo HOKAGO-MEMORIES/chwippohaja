@@ -174,7 +174,7 @@ python scripts/application_workspace.py next-draft \
 
 지원 건의 `01_공고_JD/.application-state.json`은 선택한 파일, 파일 해시, 선택 근거와 이력 및 단계별 상태를 기록한다. 기존 `.application.json`과 `workspace.json`은 그대로 사용한다. 새 상태 파일이 없는 환경도 지원한다.
 
-새로운 공고 분석이나 리서치를 검토한 뒤, 또는 사용자가 작성본을 채택한 뒤 기준 파일을 지정한다. 파일 내용은 변경하지 않는다.
+새로운 공고 분석이나 리서치를 검토한 뒤, 또는 사용자가 작성본을 채택한 뒤 기준 파일을 지정한다. 이번에 작성해 공식 폼에 입력하는 것까지 맡긴 상황에서는 [입력 원본](application-and-evidence.md#입력-원본)에 따라 사용할 버전과 선택 근거를 기록할 수 있다. 품질 검사 통과나 입력 기준 지정을 사용자의 직접 검토·채택으로 기록하지 않는다. 파일 내용은 변경하지 않는다.
 
 ```bash
 python scripts/application_state.py select --application "지원 건" \
