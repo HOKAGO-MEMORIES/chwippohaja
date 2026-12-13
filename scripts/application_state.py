@@ -202,9 +202,67 @@ def stage(application: Path, name: str, status: str, evidence: str, scope: str |
     return record
 
 
+def submitted_pdf(application: Path, raw: str, source: str) -> dict:
+    """Fingerprint a reviewed download or full printout, never a receipt flag."""
+    if source not in ("download", "print") or not isinstance(raw, str):
+        raise ValueError("공식 지원서 다운로드 또는 제출 전문 인쇄 파일을 지정하세요.")
+    root = application.resolve()
+    try:
+        target = (root / raw).resolve(strict=True)
+        relative = target.relative_to(root)
+        if (len(relative.parts) < 2 or unicodedata.normalize("NFC", relative.parts[0]) != "99_최종제출"
+                or target.suffix.lower() != ".pdf" or not target.is_file()):
+            raise ValueError
+        # A basic file sanity check only. Provenance and contents require PDF review.
+        with target.open("rb") as stream:
+            if not stream.read(8).startswith(b"%PDF-"):
+                raise ValueError
+            stream.seek(max(0, target.stat().st_size - 1024))
+            if b"%%EOF" not in stream.read():
+                raise ValueError
+        return {"source": source, "path": relative.as_posix(), "sha256": file_digest(target)}
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise ValueError("해당 지원 건의 99_최종제출 안에 보관한 지원서 PDF를 확인하세요.") from exc
+
+
+def archive_submission(application: Path, raw: str, source: str, note: str) -> dict:
+    state = load(application)
+    submission = state["stages"].get("submission", {})
+    if submission.get("status") not in {"confirmed", "evidence_saved"}:
+        raise ValueError("실제 제출이 확인된 지원 건에만 제출 지원서를 등록할 수 있습니다.")
+    if not note.strip():
+        raise ValueError("제출 내역과 전문을 대조한 근거가 필요합니다.")
+    pdf = submitted_pdf(application, raw, source)
+    previous = submission.get("application_pdf")
+    if isinstance(previous, dict) and all(previous.get(key) == value for key, value in pdf.items()):
+        return previous
+    pdf.update(note=note.strip(), checked_at=now())
+    record = {**submission, "application_pdf": pdf}
+    state["history"].append({"stage": "submission", "previous": submission, "recorded": record})
+    state["stages"]["submission"] = record
+    save(application, state)
+    return pdf
+
+
+def archive_status(application: Path, submission: dict) -> str:
+    if submission.get("status") not in {"confirmed", "evidence_saved"}:
+        return "not_submitted"
+    if "application_pdf" not in submission:
+        return "pending"
+    pdf = submission["application_pdf"]
+    if not isinstance(pdf, dict):
+        return "needs_review"
+    try:
+        actual = submitted_pdf(application, pdf.get("path"), pdf.get("source"))
+    except ValueError:
+        return "needs_review"
+    return "saved" if actual == {key: pdf.get(key) for key in actual} else "needs_review"
+
+
 def status_view(application: Path) -> dict:
     state = load(application)
     state["form_readiness"] = check_form(application)
+    state["submission_archive"] = archive_status(application, state["stages"].get("submission", {}))
     state["current_checks"] = {}
     for kind in state["current_artifacts"]:
         try:
@@ -249,7 +307,7 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("select", "sync", "stage", "status", "check-form"):
+    for name in ("select", "sync", "stage", "status", "check-form", "archive-submission"):
         sub = commands.add_parser(name)
         sub.add_argument("--application", type=Path, required=True)
         if name == "select":
@@ -260,6 +318,10 @@ def main(argv=None) -> int:
             sub.add_argument("--service", choices=("google_drive", "notion"), required=True)
             sub.add_argument("--status", choices=("pending", "verified"), required=True)
             sub.add_argument("--scope", choices=("research", "application"), default="research")
+            sub.add_argument("--note", required=True)
+        elif name == "archive-submission":
+            sub.add_argument("--source", choices=("download", "print"), required=True)
+            sub.add_argument("--file", required=True)
             sub.add_argument("--note", required=True)
         elif name == "check-form":
             sub.add_argument("--file", help="채택 전 검사할 회사별 지원서 작성본")
@@ -277,6 +339,8 @@ def main(argv=None) -> int:
             result = sync(application, args.service, args.status, args.note, args.scope)
         elif args.command == "stage":
             result = stage(application, args.stage, args.status, args.evidence, args.scope)
+        elif args.command == "archive-submission":
+            result = archive_submission(application, args.file, args.source, args.note)
         elif args.command == "check-form":
             result = check_form(application, args.file)
         else:
