@@ -215,7 +215,7 @@ python scripts/application_state.py stage --application "지원 건" \
 
 `application_state.py status`의 `submission_archive`는 제출 사실과 별개다. `not_submitted`는 제출 미확인, `pending`은 전문 보관 대기, `saved`는 검증한 전문 파일 유지, `needs_review`는 파일 누락·변경 등 재검토 대상이다. 기존 상태도 전문 기록이 없으면 `pending`으로 표시한다. 기존 파일은 먼저 재검증해 쓸 수 있으면 재사용한다.
 
-제출 사실은 위 `confirmed`로 한 번 기록한다. [실제 제출 내역과 PDF를 대조](submission-and-checklist.md#제출한-지원서-찾기)한 뒤 아래 명령으로 등록한다. 공식 다운로드는 `download`, 공식 제출 전문을 인쇄한 PDF는 `print`를 쓴다. 근거에는 실제로 확인한 경로와 항목을 적고 입력값은 제외한다.
+제출 사실은 위 `confirmed`로 한 번 기록한다. [실제 제출 내역과 PDF를 대조](submission-and-checklist.md#제출한-지원서-찾기)한 뒤 아래 명령으로 등록한다. 공식 다운로드는 `download`, 공식 제출 전문의 인쇄본은 `print`를 쓴다. [macOS 미리보기로 옮긴 인쇄본](submission-and-checklist.md#macos에서-미리보기로-pdf-저장)도 `--source print`로 등록한다. 근거에는 실제로 확인한 경로와 항목을 적고 입력값은 제외한다.
 
 ```bash
 python scripts/application_state.py archive-submission --application "지원 건" \
