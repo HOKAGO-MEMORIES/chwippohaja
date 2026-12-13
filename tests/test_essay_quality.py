@@ -345,6 +345,135 @@ class EssayQualityContractTest(unittest.TestCase):
             write('', use=False)
             self.assertEqual(check(rules=forbidden), [])
 
+    def test_application_scope_uses_task_labels_and_sourced_exceptions(self):
+        plan = plan_v2()
+        q = plan['questions'][0]
+        req = q['writing_requirements'] = {
+            'nominal_heading_required': False, 'company_application_required': False,
+            'basis': '다른 문항에서 입사 후 계획을 묻는다.'}
+        exception = {'source': '공식 문항 2', 'quote': '당시 행동과 결과만 기술하세요.'}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'plan.md'
+
+            def errors():
+                path.write_text(checkpoint(plan), encoding='utf-8')
+                return ' '.join(essay_check.check_plan(path)['errors'])
+
+            for label in ('직무 강점', '직무 관련 강점', '직무 강점 및 관련 경험 (교육 등)'):
+                q['question_type'] = label
+                self.assertIn('application_exception', errors())
+            req['application_exception'] = exception
+            self.assertEqual(errors(), '')
+            for bad in (None, {}, {'source': '문항 2'}, dict(exception, quote=' '),
+                        dict(exception, source='...'), dict(exception, quote=1)):
+                req['application_exception'] = bad
+                self.assertIn('application_exception', errors())
+            req['application_exception'] = exception
+            req['company_application_required'] = True
+            self.assertIn('application_exception', errors())
+            del req['application_exception']
+            self.assertEqual(errors(), '')
+            req['company_application_required'] = False
+            q['question_type'] = '경험에서 배운 점'
+            req['basis'] = '당시의 경험만 묻는다.'
+            self.assertEqual(errors(), '')
+            req['application_exception'] = exception
+            self.assertIn('application_exception', errors())
+            del req['application_exception']
+            del q['writing_requirements']
+            self.assertIn('writing_requirements', errors())
+
+    def test_limited_strength_with_forbidden_heading_survives_all_checks(self):
+        plan, review = plan_v2(), review_v2()
+        q = plan['questions'][0]
+        q['question_type'] = '직무 강점'
+        req = q['writing_requirements'] = {
+            'nominal_heading_required': False, 'company_application_required': False,
+            'basis': '소제목 금지, 과거 경험으로 범위 제한'}
+        review['document_status'] = 'final_candidate'
+        action = '악기 바코드로 대여 기록을 찾도록 바꿨습니다.'
+        review['questions'][0]['reader_review']['memorable_line'] = action
+        rules = {'1': {'summary': 'forbidden', 'source': '기업 공통 지침'}}
+        with tempfile.TemporaryDirectory() as temp:
+            p, d = Path(temp)/'plan.md', Path(temp)/'draft.md'
+            d.write_text(f'```text question=1\n{action}\n```\n' + checkpoint(review), encoding='utf-8')
+            for limited in (False, True):
+                if limited:
+                    req['application_exception'] = {'source': '문항 1', 'quote': '당시의 경험만 쓰세요.'}
+                p.write_text(checkpoint(plan), encoding='utf-8')
+                for result in (essay_check.check_plan(p), essay_check.check_body(p, d, rules=rules),
+                               essay_check.check_pair(p, d, rules=rules, require_final_candidate=True)):
+                    self.assertEqual(result['valid'], limited, result['errors'])
+                    if not limited:
+                        self.assertIn('application_exception', ' '.join(result['errors']))
+
+    def test_compound_application_cannot_be_disabled_during_revision(self):
+        plan, review = plan_v2(), review_v2()
+        q = plan['questions'][0]
+        q['question_type'] = '지원동기'
+        req = q['writing_requirements'] = {
+            'nominal_heading_required': False, 'company_application_required': False,
+            'basis': '강점과 활용을 묻는다.'}
+        q['subquestions'] = ['직무 강점', '직무 활용']
+        q['evidence_map'] = [dict(q['evidence_map'][0], subquestion=s) for s in q['subquestions']]
+        review['document_status'] = 'final_candidate'
+        reader = review['questions'][0]['reader_review']
+        body = reader['memorable_line'] = '악기 바코드로 대여 기록을 찾도록 바꿨습니다.'
+        use = '장비를 반납할 때도 바코드로 대여 기록을 찾을 수 있게 하겠습니다.'
+        with tempfile.TemporaryDirectory() as temp:
+            p, d = Path(temp)/'plan.md', Path(temp)/'draft.md'
+
+            def check(strict=True):
+                p.write_text(checkpoint(plan), encoding='utf-8')
+                d.write_text(f'```text question=1\n[반납 절차 개선]\n{body} {use}\n```\n' +
+                             checkpoint(review), encoding='utf-8')
+                return ' '.join(essay_check.check_pair(p, d, require_final_candidate=strict)['errors'])
+
+            self.assertEqual(check(False), '', 'legacy pair remains readable')
+            self.assertIn('직무 활용', check())
+            self.assertIn('직무 활용', ' '.join(essay_check.check_body(p, d)['errors']))
+            req['application_exception'] = {'source': '다른 문항', 'quote': '계획을 적으세요.'}
+            self.assertIn('application_exception', check())
+            del req['application_exception']
+            req['company_application_required'] = True
+            self.assertIn('application_quote', check())
+            reader['application_quote'] = use
+            self.assertEqual(check(), '')
+
+    def test_first_draft_resolution_requires_quote_from_current_answer(self):
+        plan, review = plan_v2(), review_v2()
+        plan['questions'][0]['writing_requirements'] = {
+            'nominal_heading_required': False, 'company_application_required': False,
+            'basis': '당시의 개선 경험을 묻는다.'}
+        review['document_status'] = 'final_candidate'
+        reader = review['questions'][0]['reader_review']
+        action = reader['memorable_line'] = '악기 바코드로 대여 기록을 찾도록 바꿨습니다.'
+        result = '악기를 반납할 때마다 번호를 입력하던 일이 사라졌습니다.'
+        issue = {'id': 'R1', 'quote': '속도가 좋아졌습니다.', 'problem': '비교 기준이 없다.',
+                 'status': 'resolved', 'resolution': '속도 대신 사라진 작업을 확인했다.'}
+        reader['issues'] = [issue]
+        review['revision'].update(issue_ids=['R1'], resolved_issues=['R1'])
+        with tempfile.TemporaryDirectory() as temp:
+            p, d = Path(temp)/'plan.md', Path(temp)/'draft.md'
+            p.write_text(checkpoint(plan), encoding='utf-8')
+
+            def check(current=result, strict=True):
+                d.write_text(f'```text question=1\n[반납 절차 개선]\n{action} {current}\n```\n' +
+                             checkpoint(review), encoding='utf-8')
+                return ' '.join(essay_check.check_pair(p, d, require_final_candidate=strict)['errors'])
+
+            self.assertEqual(check(strict=False), '')
+            self.assertIn('recheck_quote', check())
+            for bad in (issue['quote'], '입력하던 일', '.', None, ['R1']):
+                issue['recheck_quote'] = bad
+                self.assertIn('recheck_quote', check())
+            issue['recheck_quote'] = result
+            self.assertEqual(check(), '')
+            self.assertIn('recheck_quote', check('반영 여부를 확인했습니다.'))
+            issue.update(quote='[개선]', problem='변경 내용을 알 수 없다.',
+                         recheck_quote='[반납 절차 개선]', resolution='제목에서 바꾼 작업이 읽힌다.')
+            self.assertEqual(check(), '')
+
     def test_invalid_writing_requirements_fail_before_drafting(self):
         for spec in (None, {}, {'nominal_heading_required': 'false', 'company_application_required': True,
                                 'basis': '문항 원문'}, {'nominal_heading_required': True,

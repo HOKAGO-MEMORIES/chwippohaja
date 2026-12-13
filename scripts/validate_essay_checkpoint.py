@@ -201,11 +201,19 @@ def validate_pre_draft(checkpoint: dict[str, Any]) -> list[str]:
             if "writing_requirements" in question:
                 requirements = question["writing_requirements"]
                 if (not isinstance(requirements, dict)
-                        or set(requirements) != {"nominal_heading_required", "company_application_required", "basis"}
+                        or set(requirements) - {"application_exception"} != {
+                            "nominal_heading_required", "company_application_required", "basis"}
                         or type(requirements["nominal_heading_required"]) is not bool
                         or type(requirements["company_application_required"]) is not bool
                         or not nonempty_string(requirements["basis"])):
                     errors.append(f"{identifier}: writing_requirements에 두 필수 여부와 결정 근거(basis)가 필요합니다.")
+                elif "application_exception" in requirements:
+                    exception = requirements["application_exception"]
+                    if (requirements["company_application_required"]
+                            or not isinstance(exception, dict) or set(exception) != {"source", "quote"}
+                            or not all(nonempty_string(value) and any(c.isalnum() for c in value)
+                                       for value in exception.values())):
+                        errors.append(f"{identifier}: application_exception은 활용 생략 시 제한 출처(source)와 원문(quote)이 필요합니다.")
             if checkpoint.get("schema_version") == 2:
                 errors.extend(validate_explanation(question.get("writing_brief"),
                               question.get("experience_question") is True, f"{identifier}: writing_brief"))
@@ -407,13 +415,46 @@ def validate_draft_review(checkpoint: dict[str, Any]) -> list[str]:
     return errors
 
 
-def validate(checkpoint: dict[str, Any]) -> list[str]:
+def writing_plan_errors(plan: dict[str, Any]) -> list[str]:
+    """Check declared task labels, never infer the task from free-form prose."""
+    errors = []
+    if plan.get("schema_version") != 2:
+        return errors
+    for question in plan["questions"]:
+        if question["action"] != "write":
+            continue
+        identifier = question["id"]
+        requirements = question.get("writing_requirements")
+        if requirements is None:
+            errors.append(f"{identifier}: 작성 설계에 writing_requirements가 필요합니다.")
+            continue
+        # A legacy label can include a trailing parenthetical list of examples.
+        labels = {"".join(re.sub(r"\([^()]*\)\s*$", "", label).split())
+                  for label in [question["question_type"], *question["subquestions"]]}
+        strength = bool(labels & {"직무강점", "직무관련강점", "직무강점및관련경험"})
+        explicit = "직무활용" in labels
+        exception = "application_exception" in requirements
+        if exception and (not strength or explicit):
+            errors.append(f"{identifier}: application_exception은 별도 활용 요구가 없는 직무 강점의 범위 제한에만 씁니다.")
+        if requirements["company_application_required"]:
+            continue
+        if explicit:
+            errors.append(f"{identifier}: 직무 활용 요구는 company_application_required를 true로 두세요.")
+        elif strength and not exception:
+            errors.append(f"{identifier}: 직무 강점은 회사 활용이 필요합니다. 범위 제한이 있으면 application_exception에 출처와 원문을 기록하세요.")
+    return errors
+
+
+def validate(checkpoint: dict[str, Any], *, for_writing: bool = False) -> list[str]:
     common_errors = validate_common(checkpoint)
     if common_errors:
         return common_errors
     phase = checkpoint.get("phase")
     if phase == "pre_draft":
-        return validate_pre_draft(checkpoint)
+        errors = validate_pre_draft(checkpoint)
+        if for_writing and not errors:
+            errors.extend(writing_plan_errors(checkpoint))
+        return errors
     if phase == "draft_review":
         return validate_draft_review(checkpoint)
     return ["phase는 pre_draft 또는 draft_review여야 합니다."]
@@ -431,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         checkpoint = load_checkpoint(args.file.read_text(encoding="utf-8"))
-        errors = validate(checkpoint)
+        errors = validate(checkpoint, for_writing=True)
     except (OSError, UnicodeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

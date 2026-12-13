@@ -57,6 +57,13 @@ write 문항에는 다음 형태를 사용한다. 예시는 가상 사실이며 
 }
 ```
 
+문항 원문은 그대로 두고, `question_type`이나 복합 문항의 `subquestions`에 실제로 요구한 일을 짧게 적는다. 아래 유형을 쓸 때는 표기를 통일하고 `evidence_map.subquestion`에도 같은 하위 질문을 쓴다.
+
+- `직무 강점`은 직무 강점을 묻거나 자유양식에서 그 강점을 중심에 두기로 한 경우다. `company_application_required`는 true다. 기업이나 사용자가 당시 경험으로 한정하는 등 직무 연결을 제외했다면 false로 두고 `writing_requirements` 안에만 `"application_exception": {"source": "기업 문항 2", "quote": "당시 판단과 행동만 기술하세요."}`처럼 그 제한의 출처와 원문을 남긴다. 별도 계획 문항의 존재는 예외 근거가 아니다.
+- `직무 활용`은 회사 업무에서의 활용을 직접 묻는 경우다. 강점과 활용을 함께 물으면 두 요구를 구분하고 활용은 반드시 true로 둔다. 제한과 필수 요구가 충돌해 보이면 실제 원문과 각 요구의 범위부터 확인한다.
+- 입사 후 계획만 묻고 강점의 활용을 따로 요구하지 않으면 false로 둔다. 계획 자체는 공고에 나온 일과 직접 할 행동으로 답한다. 문항이나 사용자 지시가 강점의 활용까지 요구하면 true로 둔다.
+- 단순 경험·성과 문항에 강점이 드러났다는 이유로 유형을 바꾸지 않는다. 당시 경험만 묻는 일반 문항은 false로 두고 `basis`에 이유를 쓰면 충분하다. 그 밖의 유형도 실제 문항과 적용할 선호로 판단한다.
+
 `direct_answer`는 모든 write 문항에 필요하다. 경험형(`experience_question: true`)에는 `context`, `judgment_action`, `outcome`도 필요하다. 경험형이 아닌 가치관·포부 문항에는 불필요한 과거 사건을 만들지 않고 나머지 필드를 생략할 수 있다. 개인 기준·기업 근거·계획은 해당 하위 질문별 evidence_map으로 구분한다. 보류 문항에는 완성된 설명을 강제하지 않는다.
 
 valid 답변의 summary 필수 필드는 writing_brief와 같다. 다음은 기록 형식의 예시다. 실제 검토 순서·근거·이슈 등급은 [주장과 문맥](essay-composition.md)을 따른다.
@@ -77,7 +84,8 @@ valid 답변의 summary 필수 필드는 writing_brief와 같다. 다음은 기�
       "quote": "반납 처리에 17초가 걸렸습니다.",
       "problem": "이전 소요 시간이 없어 개선 효과를 알 수 없다.",
       "status": "resolved",
-      "resolution": "‘직원은 반납된 악기의 번호를 다시 입력할 필요가 없어졌습니다’로 바꿨다. 바코드 조회 설명과 이어 읽어 어떤 작업이 사라졌는지 확인했다."
+      "recheck_quote": "직원은 반납된 악기의 번호를 다시 입력할 필요가 없어졌습니다.",
+      "resolution": "비교할 수 없는 시간을 덜었다. 바코드를 도입한 뒤 어떤 작업이 사라졌는지 앞 문장과 이어 읽을 수 있다."
     }
   ]
 }
@@ -87,11 +95,11 @@ valid 답변의 summary 필수 필드는 writing_brief와 같다. 다음은 기�
 
 이슈 등급과 완료 기준은 [본문 독자 검토의 판정과 검토 종료](essay-reader-rubric.md#판정과-검토-종료)를 따른다. 다음처럼 기록한다.
 
-- `reader_review.issues`: 네 가지 내용 기준에서 발견한 실제 문제를 기록한다. `problem`에는 문항의 요구와 현재 본문이 보여주는 것의 차이 또는 빠진 연결을, `resolution`에는 실제 수정 구절과 같은 기준으로 재독한 결과를 남긴다. 기존 판정을 바꾼 경우 그 이유도 여기에 짧게 적는다. 미해결 치명 문제는 `status: open`과 `fatal_issues`에 같은 R번호로 연결하고 문항을 `needs_revision`으로 둔다. open이 남은 valid 답변은 거절된다.
+- `reader_review.issues`: 네 가지 내용 기준에서 발견한 실제 문제를 기록한다. `problem`에는 문항의 요구와 현재 본문이 보여주는 것의 차이 또는 빠진 연결을, `resolution`에는 수정 이유와 같은 기준으로 재독한 결과를 남긴다. 기존 판정을 바꾼 경우 그 이유도 여기에 짧게 적는다. 미해결 치명 문제는 `status: open`과 `fatal_issues`에 같은 R번호로 연결하고 문항을 `needs_revision`으로 둔다. open이 남은 valid 답변은 거절된다.
 - `recommended_issues`: 남은 권장 문제의 R번호·실제 구절·부족한 이유·다음 조치를 기존 문자열 배열에 기록한다. 치명 문제가 없는 초안에는 남을 수 있지만 최종 후보 전 보완한다. 권장 문제만으로 `needs_revision`을 사용하지 않는다.
 - `revision.changes`, `remaining_issues`: 적용한 선택 사항과 미결정 선택도 문제와 구분해 기록한다. 취향을 권장 문제로 분류하거나 선택지를 일부러 만들지 않는다.
 
-없는 이슈를 만들지 않으며 발견되지 않으면 빈 배열로 둔다. `quote`에는 수정 전 실제 구절을 남길 수 있고 `resolution`에는 실제 변경과 재독 결과를 적는다. 해결한 문제는 revision의 `issue_ids`, `resolved_issues`에도 같은 ID로 연결한다. 과거 해결 기록을 현재 검토의 증거로 복사하지 않는다.
+없는 이슈를 만들지 않으며 발견되지 않으면 빈 배열로 둔다. 해결한 이슈는 첫 초안 내부 수정부터 `quote`에 수정 전 구절, `recheck_quote`에 같은 문항의 수정 후 원고에서 재독한 한 문장이나 한 줄을 그대로 남긴다. 삭제했다면 남은 문맥에서 판단 근거가 되는 문장, 소제목을 고쳤다면 바뀐 제목 한 줄도 쓸 수 있다. `resolution`에는 처음의 문제가 어떻게 해소됐는지 앞뒤 내용으로 설명한다. 다른 수정을 거친 뒤에도 마지막 원고에서 인용과 판정이 유효한지 확인한다. 해결한 문제는 revision의 `issue_ids`, `resolved_issues`에도 같은 ID로 연결한다. 과거 해결 기록을 현재 검토의 증거로 복사하지 않는다.
 
 이 검사는 설명·검토 기록이 비어 있거나 서로 모순되는 상태를 거절한다. 문장이 존재한다는 이유만으로 그 설명의 사실성이나 설득력을 자동 인정하지 않는다.
 
@@ -133,7 +141,7 @@ valid 답변의 summary 필수 필드는 writing_brief와 같다. 다음은 기�
 스크립트 실행이 가능한 환경에서는 다음 명령이 성공한 뒤 답변 본문을 작성한다.
 
 ```bash
-python scripts/validate_essay_checkpoint.py 작성설계.md
+python scripts/essay_check.py --plan 작성설계.md
 ```
 
 ## 초안 검토 체크포인트
@@ -228,7 +236,9 @@ python scripts/validate_essay_checkpoint.py 작성설계.md
 
 첫 전체 답변을 사용자에게 제시할 때는 `essay_check.py --require-final-candidate`로 설계와 작성본을 함께 검사한다. 이 검사는 버전 2의 독해 기록과 작성 문항마다 `writing_requirements`를 요구한다. 경험형의 `memorable_line`, 명사형 제목의 끝 어절, 필수 활용 구절을 해당 답변과 대조한다. 기존 설계를 다시 제출 후보로 검토할 때도 원래 문항과 현재 선호에서 조건을 먼저 복원한다. 기본 검사는 부분초안과 이전 버전의 작업본을 계속 지원한다.
 
-초안 검토 블록만 확인할 때는 다음 명령을 쓴다.
+버전 2의 설계 단독 검사, `--body-only`와 `--require-final-candidate`는 작성 문항의 필수 조건 및 선언한 유형과 활용 여부의 모순을 검사한다. 마지막 검사는 해결 이슈마다 `recheck_quote`도 해당 답변과 대조한다. 유형 분류나 예외 근거의 타당성, 문제 해소는 메인이 원문과 대조한다. 이전 기록을 일반 모드로 함께 읽을 때는 새 인용을 소급 요구하지 않는다.
+
+초안 검토 블록의 형식만 확인할 때는 다음 명령을 쓴다.
 
 ```bash
 python scripts/validate_essay_checkpoint.py 자소서.md
@@ -245,7 +255,7 @@ python scripts/validate_essay_checkpoint.py 자소서.md
 ```json
 "evidence_map": [
   {
-    "subquestion": "문항의 필수 하위 질문 원문",
+    "subquestion": "설계의 subquestions에 기록한 필수 하위 질문",
     "source": "공통자료/경력_프로젝트_소재.md#F1",
     "claim": "해당 원본에서 사용자에게 확인된 행동과 결과"
   }
