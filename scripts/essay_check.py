@@ -40,12 +40,13 @@ def parse_limit(raw: str) -> dict[str, str | int | None]:
     return {"id": identifier.strip(), "min": minimum, "max": maximum}
 
 
-def validate_checkpoint_file(path: Path, phase: str) -> tuple[dict[str, Any] | None, list[str]]:
+def validate_checkpoint_file(path: Path, phase: str, *,
+                             for_writing: bool = False) -> tuple[dict[str, Any] | None, list[str]]:
     if not path.is_file():
         return None, [f"파일이 없습니다: {path}"]
     try:
         checkpoint = load_checkpoint(path.read_text(encoding="utf-8"))
-        errors = validate(checkpoint)
+        errors = validate(checkpoint, for_writing=for_writing)
     except (OSError, UnicodeError, ValueError, TypeError, KeyError) as exc:
         return None, [str(exc)]
     if checkpoint.get("phase") != phase:
@@ -68,7 +69,7 @@ def question_set_errors(checkpoint: dict[str, Any], registered: list[str]) -> li
 
 
 def check_plan(plan: Path, limits: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    checkpoint, errors = validate_checkpoint_file(plan, "pre_draft")
+    checkpoint, errors = validate_checkpoint_file(plan, "pre_draft", for_writing=True)
     if checkpoint and limits:
         errors.extend(question_set_errors(checkpoint, [item["id"] for item in limits]))
     return {
@@ -82,7 +83,8 @@ def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = No
                rules: dict[str, Any] | None = None, *,
                require_final_candidate: bool = False) -> dict[str, Any]:
     errors: list[str] = []
-    pre_checkpoint, pre_errors = validate_checkpoint_file(plan, "pre_draft")
+    # Intermediate checks can reopen older pairs without rewriting the saved plan.
+    pre_checkpoint, pre_errors = validate_checkpoint_file(plan, "pre_draft", for_writing=require_final_candidate)
     errors.extend(f"작성 설계: {item}" for item in pre_errors)
 
     draft_checkpoint, draft_errors = validate_checkpoint_file(draft, "draft_review")
@@ -162,7 +164,7 @@ def planned_answers(checkpoint: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def writing_review_errors(plan: dict[str, Any], draft: dict[str, Any], answers: dict[str, str],
-                          require_declaration: bool) -> list[str]:
+                          require_recheck: bool) -> list[str]:
     """Match review evidence to this answer using the requirements from the plan."""
     errors = []
     reviews = {q["id"]: q.get("reader_review", {}) for q in draft["questions"]}
@@ -172,8 +174,6 @@ def writing_review_errors(plan: dict[str, Any], draft: dict[str, Any], answers: 
         identifier = question["id"]
         requirements = question.get("writing_requirements")
         if requirements is None:
-            if require_declaration:
-                errors.append(f"{identifier}: 제출 후보는 작성 설계에 writing_requirements가 필요합니다.")
             continue
         review = reviews.get(identifier)
         if not isinstance(review, dict):
@@ -187,12 +187,21 @@ def writing_review_errors(plan: dict[str, Any], draft: dict[str, Any], answers: 
             line = review.get("memorable_line")
             if not isinstance(line, str) or not line.strip():
                 errors.append(f"{identifier}: 경험의 근거인 memorable_line을 본문에서 인용해야 합니다.")
+        # Whole lines also support lists and sentences with internal punctuation.
+        units = {line.strip() for line in prose.splitlines()}
+        units.update(s.strip() for s in re.split(r"(?<=[.!?。！？])\s+|\n+", prose))
         quote = review.get("application_quote")
         if requirements["company_application_required"] or quote:
-            # Whole lines also support lists and sentences with internal punctuation.
-            units = prose.splitlines() + re.split(r"(?<=[.!?。！？])\s+|\n+", prose)
-            if not has_answer_text(quote) or quote.strip() not in {u.strip() for u in units}:
+            if not has_answer_text(quote) or quote.strip() not in units:
                 errors.append(f"{identifier}: application_quote에 회사 활용을 설명하는 본문 한 문장이나 한 줄을 인용하세요.")
+        if draft["schema_version"] != 2:
+            continue
+        for issue in review.get("issues", []):
+            if issue["status"] != "resolved" or (not require_recheck and "recheck_quote" not in issue):
+                continue
+            current = issue.get("recheck_quote")
+            if not has_answer_text(current) or current.strip() not in units | {heading}:
+                errors.append(f"{identifier}: {issue['id']}의 recheck_quote에 수정 후 해당 답변에서 재독한 한 문장이나 한 줄을 인용하세요.")
     return errors
 
 
@@ -210,7 +219,7 @@ def resolve_limits(checkpoint: dict[str, Any], limits: list[dict[str, Any]] | No
 def check_body(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = None,
                rules: dict[str, Any] | None = None) -> dict[str, Any]:
     """Inspect raw answer blocks before review records exist; never certify content."""
-    checkpoint, errors = validate_checkpoint_file(plan, "pre_draft")
+    checkpoint, errors = validate_checkpoint_file(plan, "pre_draft", for_writing=True)
     result: dict[str, Any] = {"counts": [], "style_totals": None, "style_blocks": []}
     if checkpoint and not errors:
         limits = resolve_limits(checkpoint, limits, rules or {})
