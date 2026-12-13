@@ -84,6 +84,39 @@ class ApplicationReadinessTest(unittest.TestCase):
         self.documents(schema, "| 기본 | 주소 | | 직접 입력 확인 | 사용자 | 해당 화면 입력 확인 |\n" + skip)
         self.final()
 
+    def test_agent_fills_evidence_numbers_and_omits_unrelated_optional_certificate(self):
+        schema = ("| 자격 1 | 등록번호 | 조건부 | 입력 |\n"
+                  "| 어학 1 | 등록번호 | 조건부 | 입력 |\n"
+                  "| 자격 2 | 자격명 | 선택 | 입력 |\n"
+                  "| 증빙 | 통합 증빙 | 필수 | 첨부 |\n")
+        plan = ("| 자격 1 | 등록번호 | 00-TEST-CERT | 확정 | 코덱스 | 채택 자격증 대조 |\n"
+                "| 어학 1 | 등록번호 | 01-TEST-LANG | 확정 | 코덱스 | 성적표와 시험별 안내 대조 |\n"
+                "| 자격 2 | 자격명 | | 해당 없음 | 코덱스 | 허용 직무 밖의 선택 자격 |\n"
+                "| 증빙 | 통합 증빙 | 증빙.pdf | 확정 | 코덱스 | 필수 서류와 기재한 자격 사본 |\n")
+        (self.draft.parent / "증빙.pdf").write_bytes(b"fixture")
+        self.documents(schema, plan)
+        result = state.check_form(self.root)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["manual"], [])
+        self.assertNotIn("00-TEST-CERT", json.dumps(result))
+        self.assertNotIn("01-TEST-LANG", json.dumps(result))
+        self.assertEqual(len(result["inputs"]["attachments"]), 1)
+        self.final()
+        self.documents(schema, plan.replace("01-TEST-LANG | 확정", " | TBD"))
+        self.assertEqual(state.check_form(self.root)["status"], "needs_review")
+
+    def test_only_unresolved_mandatory_consent_needs_handoff(self):
+        schema = ("| 선택 | 활동 | 선택 | 입력 |\n"
+                  "| 기본 | 본인 동의 | 필수 | 입력 |\n")
+        plan = ("| 선택 | 활동 | | TBD | 코덱스 | 증빙 부족으로 생략 |\n"
+                "| 기본 | 본인 동의 | | 사용자 직접 입력 | 사용자 | 본인 판단 |\n")
+        self.documents(schema, plan)
+        result = state.check_form(self.root)
+        self.assertEqual(result["status"], "awaiting_user")
+        self.assertEqual(result["manual"], ["기본 / 본인 동의"])
+        self.documents(schema, plan.replace("사용자 직접 입력", "직접 입력 확인"))
+        self.assertEqual(state.check_form(self.root)["status"], "ready")
+
     def test_attachment_content_and_presence_are_dependencies(self):
         proof = self.draft.parent / "모의 사본.pdf"
         self.documents("| 증빙 | 수료증 | 필수 | 첨부 |\n",
