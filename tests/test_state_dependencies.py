@@ -39,6 +39,72 @@ class StateDependenciesTest(unittest.TestCase):
             with self.subTest(path=invalid), self.assertRaises(ValueError):
                 state.artifact_path(self.app, 'essay', str(invalid))
 
+    def test_submission_receipt_alone_leaves_the_application_pending(self):
+        def view():
+            return state.status_view(self.app)['submission_archive']
+
+        self.assertEqual(view(), 'not_submitted')
+        folder = self.app / '99_최종제출'
+        folder.mkdir(exist_ok=True)
+        proof = folder / '접수증.pdf'
+        proof.write_bytes(b'%PDF-1.7\nreceipt\n%%EOF\n')
+        with self.assertRaises(ValueError):
+            state.archive_submission(self.app, str(proof), 'print', '제출 전 미리보기')
+        for status in ('confirmed', 'evidence_saved'):
+            state.stage(self.app, 'submission', status, '접수 완료 확인')
+            self.assertEqual(view(), 'pending')
+            before = state.load(self.app)
+            with self.assertRaises(ValueError):
+                state.archive_submission(self.app, str(proof), 'receipt', '접수 확인')
+            self.assertEqual(state.load(self.app), before)
+
+    def test_archive_requires_local_pdf_and_review(self):
+        state.stage(self.app, 'submission', 'confirmed', '공식 제출 내역 확인')
+        folder = self.app / '99_최종제출'
+        folder.mkdir(exist_ok=True)
+        body = b'%PDF-1.4\napplication\n%%EOF'
+        for target, data in [(self.root / 'other.pdf', body), (self.draft.parent / 'preview.pdf', body),
+                             (folder / 'missing.pdf', None), (folder / 'truncated.pdf', b'%PDF-1.4'),
+                             (folder / 'bad.pdf', b'completion text'), (folder / 'capture.png', body)]:
+            if data is not None:
+                target.write_bytes(data)
+            with self.subTest(path=target), self.assertRaises(ValueError):
+                state.archive_submission(self.app, str(target), 'download', '제출 내역 대조')
+        valid = folder / 'actual.pdf'
+        valid.write_bytes(body)
+        with self.assertRaises(ValueError):
+            state.archive_submission(self.app, str(valid), 'download', ' ')
+        self.assertEqual(state.status_view(self.app)['submission_archive'], 'pending')
+
+    def test_archived_form_is_independent_from_drafts_and_rechecked_on_resume(self):
+        confirmed = state.stage(self.app, 'submission', 'confirmed', '제출 확인')
+        folder = self.app / '99_최종제출'
+        folder.mkdir(exist_ok=True)
+        actual = folder / 'submitted.pdf'
+        actual.write_bytes(b'%PDF-1.7\nfirst\n%%EOF')
+        path = str(actual.relative_to(self.app))
+        record = state.archive_submission(self.app, path, 'print', '지원 내역과 첨부·자소서 대조')
+        stored = state.load(self.app)
+        self.assertEqual(record['source'], 'print')
+        self.assertEqual(stored['stages']['submission']['checked_at'], confirmed['checked_at'])
+        self.assertEqual(stored['history'][-1]['previous'], confirmed)
+        state.archive_submission(self.app, str(actual), 'print', '같은 파일 확인')
+        self.assertEqual(state.load(self.app), stored)
+        self.draft.write_text('제출 뒤 바뀐 작성본', encoding='utf-8')
+        self.assertEqual(state.status_view(self.app)['submission_archive'], 'saved')
+        actual.write_bytes(b'%PDF-1.7\nchanged\n%%EOF')
+        self.assertEqual(state.status_view(self.app)['submission_archive'], 'needs_review')
+        actual.unlink()
+        self.assertEqual(state.status_view(self.app)['submission_archive'], 'needs_review')
+        self.assertEqual(state.load(self.app), stored)
+        state.stage(self.app, 'submission', 'confirmed', '재제출 확인')
+        self.assertEqual(state.status_view(self.app)['submission_archive'], 'pending')
+        self.assertEqual(state.load(self.app)['history'][-1]['previous']['application_pdf'], record)
+        other = folder / 'new.pdf'
+        other.write_bytes(b'%PDF-1.7\nupdated\n%%EOF')
+        state.archive_submission(self.app, str(other), 'download', '새 제출 건과 전문 대조')
+        self.assertEqual(state.status_view(self.app)['submission_archive'], 'saved')
+
     def test_rule_addition_change_deletion_and_submission_independence(self):
         state.stage(self.app, 'submission', 'confirmed', '실제 제출 확인')
         state.sync(self.app, 'notion', 'verified', '메타데이터 재조회', 'application')
