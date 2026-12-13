@@ -137,7 +137,7 @@ def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = No
                 errors.extend(evidence_errors(pre_checkpoint, draft_checkpoint, result["answers"]))
             if draft_checkpoint and not draft_errors:
                 required = bool(pre_checkpoint and pre_checkpoint.get("reader_rubric_required") is True)
-                errors.extend(memorable_line_errors(draft_checkpoint, result["answers"], required or require_final_candidate))
+                errors.extend(reader_quote_errors(draft_checkpoint, result["answers"], required or require_final_candidate))
                 if pre_checkpoint and not pre_errors and draft_checkpoint.get("document_status") == "final_candidate":
                     errors.extend(writing_review_errors(pre_checkpoint, draft_checkpoint, result["answers"],
                                                         require_final_candidate))
@@ -161,6 +161,12 @@ def planned_answers(checkpoint: dict[str, Any]) -> list[dict[str, Any]]:
         answers.append({"id": question["id"], "answer_status": "valid" if writing else "deferred",
                         "nominal_heading_required": requirements.get("nominal_heading_required", False)})
     return answers
+
+
+def quote_units(prose: str) -> set[str]:
+    """Allow complete sentences or lines, including lists with internal punctuation."""
+    lines = {line.strip() for line in prose.splitlines()}
+    return lines | {s.strip() for s in re.split(r"(?<=[.!?。！？])\s+|\n+", prose)}
 
 
 def writing_review_errors(plan: dict[str, Any], draft: dict[str, Any], answers: dict[str, str],
@@ -187,9 +193,7 @@ def writing_review_errors(plan: dict[str, Any], draft: dict[str, Any], answers: 
             line = review.get("memorable_line")
             if not isinstance(line, str) or not line.strip():
                 errors.append(f"{identifier}: 경험의 근거인 memorable_line을 본문에서 인용해야 합니다.")
-        # Whole lines also support lists and sentences with internal punctuation.
-        units = {line.strip() for line in prose.splitlines()}
-        units.update(s.strip() for s in re.split(r"(?<=[.!?。！？])\s+|\n+", prose))
+        units = quote_units(prose)
         quote = review.get("application_quote")
         if requirements["company_application_required"] or quote:
             if not has_answer_text(quote) or quote.strip() not in units:
@@ -255,13 +259,9 @@ def evidence_errors(pre_checkpoint: dict[str, Any], draft_checkpoint: dict[str, 
     return errors
 
 
-def memorable_line_errors(draft_checkpoint: dict[str, Any], answers: dict[str, str],
-                          required_by_plan: bool = False) -> list[str]:
-    """The recorded memorable line must be real body text.
-
-    Require it on experience answers for delivery checks or documents using
-    the reader rubric. Ordinary checks keep older documents readable.
-    """
+def reader_quote_errors(draft_checkpoint: dict[str, Any], answers: dict[str, str],
+                        required_by_plan: bool = False) -> list[str]:
+    """Check submitted evidence against the matching answer, including partial drafts."""
     errors: list[str] = []
     final = (draft_checkpoint.get("document_status") == "final_candidate"
              and (required_by_plan or draft_checkpoint.get("reader_rubric_required") is True))
@@ -269,9 +269,15 @@ def memorable_line_errors(draft_checkpoint: dict[str, Any], answers: dict[str, s
         if question.get("answer_status") != "valid":
             continue
         review = question.get("reader_review")
+        heading, prose = split_heading(answers.get(question["id"], ""))
+        if draft_checkpoint.get("schema_version") == 2 and review.get("choices"):
+            units = quote_units(prose) | {heading}
+            for index, choice in enumerate(review["choices"]):
+                if choice["recheck_quote"].strip() not in units:
+                    errors.append(f"{question['id']}: choices[{index}].recheck_quote에 "
+                                  "선택 의견 처리 후 해당 답변의 실제 한 문장이나 한 줄을 인용하세요.")
         line = review.get("memorable_line") if isinstance(review, dict) else None
         if isinstance(line, str) and line.strip():
-            _, prose = split_heading(answers.get(question["id"], ""))
             if not has_answer_text(line) or line.strip() not in prose:
                 errors.append(f"{question['id']}: memorable_line에는 실제 답변 본문에서 인용한 구절이 필요합니다.")
         elif final and question.get("experience_question") is True:

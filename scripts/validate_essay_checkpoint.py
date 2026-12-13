@@ -91,6 +91,16 @@ def validate_reader_review(question: dict[str, Any]) -> list[str]:
         errors.append(f"{identifier}: reader_review.question_fit에 본문과 문항의 연결 근거가 필요합니다.")
     if "memorable_line" in review and not isinstance(review["memorable_line"], str):
         errors.append(f"{identifier}: reader_review.memorable_line은 본문에서 옮긴 문장이어야 합니다.")
+    choices = review.get("choices", [])
+    if not isinstance(choices, list):
+        errors.append(f"{identifier}: reader_review.choices는 배열이어야 합니다.")
+    else:
+        for index, choice in enumerate(choices):
+            if (not isinstance(choice, dict) or choice.get("decision") not in ("keep", "apply")
+                    or not all(nonempty_string(choice.get(key)) and any(c.isalnum() for c in choice[key])
+                               for key in ("suggestion", "reason", "recheck_quote"))):
+                errors.append(f"{identifier}: choices[{index}]에 suggestion, decision(keep/apply), "
+                              "reason, recheck_quote가 필요합니다.")
     issues = review.get("issues")
     if not isinstance(issues, list):
         return errors + [f"{identifier}: reader_review.issues는 배열이어야 합니다."]

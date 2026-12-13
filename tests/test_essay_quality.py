@@ -156,6 +156,79 @@ class EssayQualityContractTest(unittest.TestCase):
         review['revision']['resolved_issues'] = ['R1']
         self.assertEqual(validate(review), [])
 
+    def test_reader_choices_require_a_decision_and_reasons_only_when_made(self):
+        review = review_v2()
+        reader = review['questions'][0]['reader_review']
+        choice = {'suggestion': '시험한 시각 생략', 'decision': 'apply',
+                  'reason': '시각을 덜어도 사라진 입력 절차가 읽힌다.',
+                  'recheck_quote': '악기 바코드로 대여 기록을 찾도록 바꿨습니다.'}
+        for value in ([], [choice], [dict(choice, decision='keep')]):
+            reader['choices'] = value
+            self.assertEqual(validate(review), [])
+        for value in (None, {}, [None], [dict(choice, decision='pending')],
+                      [dict(choice, suggestion=' ')], [dict(choice, decision=[])],
+                      [dict(choice, reason='...')], [dict(choice, recheck_quote=None)]):
+            with self.subTest(value=value):
+                reader['choices'] = value
+                self.assertIn('choices', ' '.join(validate(review)))
+
+    def test_choices_must_cite_their_own_final_answer(self):
+        plan, review = plan_v2(), review_v2()
+        plan['questions'][0]['writing_requirements'] = {
+            'nominal_heading_required': False, 'company_application_required': False,
+            'basis': '문항은 업무 개선 사례만 묻는다.'}
+        reader = review['questions'][0]['reader_review']
+        action = reader['memorable_line'] = '악기 바코드로 대여 기록을 찾도록 바꿨습니다.'
+        plan['questions'].append(dict(plan['questions'][0], id='2'))
+        review['questions'].append(copy.deepcopy(review['questions'][0]))
+        review['questions'][1]['id'] = '2'
+        result = '직원은 반납된 악기의 번호를 다시 입력할 필요가 없어졌습니다.'
+        other = '동료가 악기를 직접 등록할 수 있었습니다.'
+        choice = {'suggestion': '변경 결과는 생략', 'decision': 'keep',
+                  'reason': '덜면 번호를 직접 입력하지 않아도 된다는 결과가 사라진다.', 'recheck_quote': result}
+        reader['choices'] = [choice, {'suggestion': '제목에 해결한 문제를 표시', 'decision': 'apply',
+                                     'reason': '없앤 작업이 분명해졌다.', 'recheck_quote': '[번호 재입력 해소]'}]
+        with tempfile.TemporaryDirectory() as temp:
+            p, d = Path(temp)/'plan.md', Path(temp)/'draft.md'
+            p.write_text(checkpoint(plan), encoding='utf-8')
+
+            def check(strict):
+                review['document_status'] = 'final_candidate' if strict else 'valid_draft'
+                d.write_text(f'```text question=1\n[번호 재입력 해소]\n{action} {result}\n```\n'
+                             f'```text question=2\n[직접 등록]\n{action} {other}\n```\n' +
+                             checkpoint(review), encoding='utf-8')
+                return essay_check.check_pair(p, d, require_final_candidate=strict)['errors']
+
+            for strict in (False, True):
+                choice['recheck_quote'] = result
+                self.assertEqual(check(strict), [])
+                for stale in (other, '[직접 등록]', '다시 입력', '이전 원고에서 삭제한 문장입니다.'):
+                    choice['recheck_quote'] = stale
+                    self.assertIn('choices[0].recheck_quote', ' '.join(check(strict)))
+
+    def test_scope_of_factual_answer_is_checked_before_writing(self):
+        plan = plan_v2()
+        q = plan['questions'][0]
+        q.update(question_type='경력 확인', experience_question=False,
+                 subquestions=['정규직 경력', '인턴 및 계약직 경력'],
+                 writing_brief={'direct_answer': '해당 사항 없음'},
+                 writing_requirements={'nominal_heading_required': False,
+                                       'company_application_required': False,
+                                       'basis': '경력 유무만 묻는 문항'},
+                 evidence_map=[{'subquestion': '정규직 경력', 'source': '경력 기록', 'claim': '정규직 없음'}])
+        self.assertIn('하위 질문', ' '.join(validate(plan, for_writing=True)))
+        q['subquestions'] = ['정규직 경력']
+        self.assertEqual(validate(plan, for_writing=True), [])
+        q['subquestions'].append('인턴 및 계약직 경력')
+        q['missing_information'] = ['인턴 및 계약직 경력']
+        q['follow_up_questions'] = ['다른 직무 관련 경력이 있나요?']
+        q['evidence_map'].append({'subquestion': q['subquestions'][1], 'source': '추가 확인', 'claim': '확인 중'})
+        self.assertIn('미확정', ' '.join(validate(plan, for_writing=True)))
+        q['missing_information'] = []
+        q['follow_up_questions'] = []
+        q['evidence_map'][1].update(source='사용자 답변', claim='인턴 및 계약직 경력도 없음')
+        self.assertEqual(validate(plan, for_writing=True), [])
+
     def test_malformed_review_is_rejected_without_crashing(self):
         for value in (None, [], True, {'summary': [], 'question_fit': True, 'issues': {}},
                       {'summary': brief(), 'question_fit': '근거', 'issues': [None]}):
