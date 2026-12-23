@@ -10,7 +10,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from count_essay_characters import extract_blocks
+if __package__:
+    from .count_essay_characters import extract_blocks
+else:
+    from count_essay_characters import extract_blocks
 
 
 MIDDOT = "·"
@@ -214,8 +217,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.rules:
             if args.plain or args.no_summary:
                 raise ValueError("--rules는 --plain 또는 --no-summary와 함께 사용할 수 없습니다.")
-            from essay_rules import check_answers, load_rules
-            from validate_essay_checkpoint import load_checkpoint, validate_common
+            if __package__:
+                from .essay_rules import check_answers, load_rules
+                from .validate_essay_checkpoint import load_checkpoint, validate_common
+            else:
+                from essay_rules import check_answers, load_rules
+                from validate_essay_checkpoint import load_checkpoint, validate_common
             checkpoint = load_checkpoint(source)
             questions = checkpoint.get("questions")
             if checkpoint.get("phase") != "draft_review" or not isinstance(questions, list) or not questions:

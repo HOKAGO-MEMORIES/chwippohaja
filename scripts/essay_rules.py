@@ -4,8 +4,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from count_essay_characters import COUNT_UNITS, answer_blocks, count_blocks, measure
-from validate_essay_style import analyze, DECLARATIVE_SUMMARY_ENDING, SUMMARY, STRUCTURAL_TOTALS
+if __package__:
+    from .count_essay_characters import COUNT_UNITS, answer_blocks, count_blocks, measure
+    from .validate_essay_style import analyze, DECLARATIVE_SUMMARY_ENDING, SUMMARY, STRUCTURAL_TOTALS
+else:
+    from count_essay_characters import COUNT_UNITS, answer_blocks, count_blocks, measure
+    from validate_essay_style import analyze, DECLARATIVE_SUMMARY_ENDING, SUMMARY, STRUCTURAL_TOTALS
 
 
 DEFAULT = {"summary": "required", "body": "prose", "unit": "characters",
@@ -21,7 +25,7 @@ def validate_rules(rules: Any, identifiers: list[str]) -> dict[str, Any]:
     if not isinstance(rules, dict) or set(rules) - set(identifiers):
         raise ValueError("형식 규칙은 등록된 문항 ID만 사용하는 객체여야 합니다.")
     for identifier, rule in rules.items():
-        if not isinstance(rule, dict) or set(rule) - (set(DEFAULT) | {"source", "min", "max"}):
+        if not isinstance(rule, dict) or set(rule) - (set(DEFAULT) | {"source", "min", "max", "preserve_terms"}):
             raise ValueError(f"{identifier}: 알 수 없는 형식 규칙입니다.")
         for key in ("min", "max"):
             value = rule.get(key)
@@ -32,7 +36,10 @@ def validate_rules(rules: Any, identifiers: list[str]) -> dict[str, Any]:
         for key, options in CHOICES.items():
             if key in rule and (not isinstance(rule[key], str) or rule[key] not in options):
                 raise ValueError(f"{identifier}: {key} 규칙이 올바르지 않습니다.")
-        if any(rule.get(key, default) != default for key, default in DEFAULT.items()):
+        keep = rule.get("preserve_terms", [])
+        if not isinstance(keep, list) or any(not isinstance(v, str) or not v.strip() for v in keep):
+            raise ValueError(f"{identifier}: preserve_terms에는 유지할 원문 구절 목록이 필요합니다.")
+        if keep or any(rule.get(key, default) != default for key, default in DEFAULT.items()):
             if not isinstance(rule.get("source"), str) or not rule["source"].strip():
                 raise ValueError(f"{identifier}: 기본값과 다른 규칙에는 기업 안내 또는 사용자 요청의 출처가 필요합니다.")
     return rules

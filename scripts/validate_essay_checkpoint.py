@@ -144,8 +144,8 @@ def validate_common(checkpoint: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if "reader_rubric_required" in checkpoint and type(checkpoint["reader_rubric_required"]) is not bool:
         errors.append("reader_rubric_required는 boolean이어야 합니다.")
-    if type(checkpoint.get("schema_version")) is not int or checkpoint["schema_version"] not in (1, 2):
-        errors.append("schema_version은 1 또는 2여야 합니다.")
+    if type(checkpoint.get("schema_version")) is not int or checkpoint["schema_version"] not in (1, 2, 3):
+        errors.append("schema_version은 1, 2 또는 3이어야 합니다.")
     questions = checkpoint.get("questions")
     if not isinstance(questions, list) or not questions:
         errors.append("questions는 비어 있지 않은 배열이어야 합니다.")
@@ -165,17 +165,79 @@ def validate_common(checkpoint: dict[str, Any]) -> list[str]:
     return errors
 
 
+def selection_errors(plan: dict) -> list[str]:
+    """Check the material decision separately from selection of details within it."""
+    errors = []
+    if plan.get("reader_rubric_required") is not True:
+        errors.append("새 설계에는 reader_rubric_required가 필요합니다.")
+    sources = plan.get("sources")
+    if not isinstance(sources, dict):
+        return ["설계의 sources에 실제 출처와 원문 발췌를 연결하세요."]
+    for name, ref in sources.items():
+        if (not nonempty_string(name) or not isinstance(ref, dict)
+                or not all(nonempty_string(ref.get(key)) for key in ("file", "quote"))):
+            errors.append("sources에는 출처별 file과 quote가 필요합니다.")
+    for q in plan["questions"]:
+        if not isinstance(q, dict):
+            continue
+        label = str(q.get("id", "?"))
+        if not nonempty_string(q.get("prompt")):
+            errors.append(f"{label}: 문항 원문(prompt)이 필요합니다.")
+        if q.get("action") != "write":
+            continue
+        links = q.get("evidence_map")
+        evidence = {x["source"] for x in links if isinstance(x, dict)
+                    and isinstance(x.get("source"), str)} if isinstance(links, list) else set()
+        if not evidence.issubset(sources):
+            errors.append(f"{label}: 근거에 사용한 원본을 sources에 등록하세요.")
+        if not q.get("experience_question") and "selection" not in q:
+            continue
+        selection = q.get("selection")
+        if not isinstance(selection, dict) or not nonempty_string(selection.get("reason")):
+            errors.append(f"{label}: 경험 선택의 이유(selection.reason)가 필요합니다.")
+            continue
+        mode = selection.get("mode")
+        items = selection.get("candidates")
+        if mode not in ("compare", "single", "fixed", "retain"):
+            errors.append(f"{label}: selection.mode를 확인하세요.")
+        if (not isinstance(items, list) or not items
+                or (mode == "compare" and len(items) < 2)
+                or (mode != "compare" and len(items) != 1)):
+            errors.append(f"{label}: 비교할 서로 다른 사건 또는 단일 선택의 근거가 필요합니다.")
+            continue
+        if mode in ("compare", "single") and not nonempty_string(selection.get("recent")):
+            errors.append(f"{label}: 최근 사용 및 이번 묶음의 중복 판단을 recent에 적으세요.")
+        seen = set()
+        seen_sources = set()
+        for item in items:
+            if (not isinstance(item, dict) or not nonempty_string(item.get("event"))
+                    or not nonempty_string(item.get("source")) or item["source"] not in sources):
+                errors.append(f"{label}: 후보별 event와 등록된 source가 필요합니다.")
+                continue
+            name = "".join(item["event"].casefold().split())
+            if name in seen or item["source"] in seen_sources:
+                errors.append(f"{label}: 다른 사건과 그 사건의 원문 대목을 각각 연결하세요.")
+            seen.add(name)
+            seen_sources.add(item["source"])
+        if not isinstance(items[0], dict) or not isinstance(items[0].get("source"), str) or items[0]["source"] not in evidence:
+            errors.append(f"{label}: 채택한 첫 사건을 evidence_map에 연결하세요.")
+    return errors
+
+
+
 def validate_pre_draft(checkpoint: dict[str, Any]) -> list[str]:
     errors = validate_common(checkpoint)
     if not isinstance(checkpoint.get("questions"), list):
         return errors
+    if checkpoint.get("schema_version") == 3:
+        errors.extend(selection_errors(checkpoint))
     if checkpoint.get("phase") != "pre_draft":
         errors.append("phase는 pre_draft여야 합니다.")
     status = checkpoint.get("document_status")
     if status not in PRE_DRAFT_STATUSES:
         errors.append("pre_draft document_status가 올바르지 않습니다.")
-    if checkpoint.get("schema_version") == 2 and checkpoint.get("evidence_mapping_required") is not True:
-        errors.append("schema_version 2 작성 설계는 evidence_mapping_required가 true여야 합니다.")
+    if checkpoint.get("schema_version") in (2, 3) and checkpoint.get("evidence_mapping_required") is not True:
+        errors.append("schema_version 2 이상 작성 설계는 evidence_mapping_required가 true여야 합니다.")
 
     actions: list[str] = []
     for question in checkpoint.get("questions", []):
@@ -211,7 +273,7 @@ def validate_pre_draft(checkpoint: dict[str, Any]) -> list[str]:
             if "writing_requirements" in question:
                 requirements = question["writing_requirements"]
                 if (not isinstance(requirements, dict)
-                        or set(requirements) - {"application_exception"} != {
+                        or set(requirements) - {"application_exception", "result_only_quote"} != {
                             "nominal_heading_required", "company_application_required", "basis"}
                         or type(requirements["nominal_heading_required"]) is not bool
                         or type(requirements["company_application_required"]) is not bool
@@ -224,7 +286,7 @@ def validate_pre_draft(checkpoint: dict[str, Any]) -> list[str]:
                             or not all(nonempty_string(value) and any(c.isalnum() for c in value)
                                        for value in exception.values())):
                         errors.append(f"{identifier}: application_exception은 활용 생략 시 제한 출처(source)와 원문(quote)이 필요합니다.")
-            if checkpoint.get("schema_version") == 2:
+            if checkpoint.get("schema_version") in (2, 3):
                 errors.extend(validate_explanation(question.get("writing_brief"),
                               question.get("experience_question") is True, f"{identifier}: writing_brief"))
                 if not nonempty_list(question.get("detail_selection")):
@@ -277,6 +339,8 @@ def validate_draft_review(checkpoint: dict[str, Any]) -> list[str]:
     errors = validate_common(checkpoint)
     if not isinstance(checkpoint.get("questions"), list):
         return errors
+    if checkpoint.get("schema_version") == 3 and checkpoint.get("reader_rubric_required") is not True:
+        errors.append("새 작성본에는 reader_rubric_required가 필요합니다.")
     if checkpoint.get("phase") != "draft_review":
         errors.append("phase는 draft_review여야 합니다.")
     status = checkpoint.get("document_status")
@@ -310,7 +374,7 @@ def validate_draft_review(checkpoint: dict[str, Any]) -> list[str]:
         if answer_status == "valid":
             if question.get("missing_information", []) != []:
                 errors.append(f"{identifier}: valid 문항의 missing_information은 비어 있어야 합니다. 미확정 필수 사실을 확인하거나 문항을 보류하세요.")
-            if checkpoint.get("schema_version") == 2:
+            if checkpoint.get("schema_version") in (2, 3):
                 errors.extend(validate_reader_review(question))
                 links = question.get("answer_evidence")
                 if not isinstance(links, list) or not links or any(
@@ -407,7 +471,7 @@ def validate_draft_review(checkpoint: dict[str, Any]) -> list[str]:
             for name in REQUIRED_REVISION_CHECKS:
                 if revision.get(name) is not True:
                     errors.append(f"revision.{name}가 true여야 합니다.")
-            if checkpoint.get("schema_version") == 2:
+            if checkpoint.get("schema_version") in (2, 3):
                 for question in checkpoint["questions"]:
                     if not isinstance(question, dict):
                         continue
@@ -425,10 +489,113 @@ def validate_draft_review(checkpoint: dict[str, Any]) -> list[str]:
     return errors
 
 
-def writing_plan_errors(plan: dict[str, Any]) -> list[str]:
+def answer_scope(question: dict[str, Any], *, legacy: bool = False) -> str | None:
+    """Use the declared tasks, including compound prompts, never keywords in the prose."""
+    evidence = question.get("prompt_evidence")
+    if not legacy and isinstance(evidence, dict):
+        scopes = [v.get("scope") for v in evidence.values() if isinstance(v, dict)]
+        for code in ("application", "fit", "personal"):
+            if code in scopes:
+                return code
+    # Older task labels sometimes end in a parenthetical list of examples.
+    labels = {"".join(re.sub(r"\([^()]*\)\s*$", "", label).split())
+              for label in [question["question_type"], *question["subquestions"]]}
+    if "직무활용" in labels or (not legacy and labels & {"입사후활용", "입사후기여", "입사후활용·기여"}):
+        return "application"
+    if labels & {"직무강점", "직무관련강점", "직무강점및관련경험"}:
+        return "fit"
+    if legacy:
+        return None
+    if labels & {"직무적합성", "직무전문성", "직무적합성·전문성"}:
+        return "fit"
+    if labels & {"개인강점", "개인경쟁력", "차별화된경쟁력", "개인강점·경쟁력", "개인경쟁력·강점"}:
+        return "personal"
+    return None
+
+
+# Only screen the quoted instructions. Do not score keywords in the essay.
+_WORK = re.compile(
+    r"직무|직종|직군|업무|직책|분야|실무|역할|적합|전문성|직업|사업|직원|조직|구성원|회사|기업|당사|귀사|기관|공사|은행|협회|"
+    r"입사|입행|입직|일자리|커리어|인재상|직장|채용|직렬|직위|부서|포지션|우리원|우리사|지원동기|지원이유|지원한|"
+    r"job|role|position|work|company|qualifications?|suitable", re.I)
+_FUTURE = re.compile(
+    r"입사|입행|입직|합류|채용후|임용|하고싶|싶은|기여|활용|적용|발휘|성장|포부|목표|계획|이루|장래|미래|앞으로|향후|"
+    r"contribut|future|goals?|would|will|joining", re.I)
+
+
+def _scope_label(label):
+    return answer_scope({"question_type": label, "subquestions": []})
+
+
+def _instruction(plan, row):
+    source = row.get("source")
+    ref = plan["sources"].get(source) if isinstance(source, str) else None
+    return bool(ref and ref["file"].startswith(("01_공고_JD/", "03_검토기록/"))
+                and row["quote"].strip() in ref["quote"])
+
+
+def prompt_errors(plan, q):
+    """Ground each required task before trusting editor-supplied labels."""
+    qid = q["id"]
+    prompt = q["prompt"]
+    req = q["writing_requirements"]
+    rows = q.get("prompt_evidence")
+    errors = []
+    exception = req.get("application_exception")
+    if exception and exception["quote"].strip() not in prompt and not _instruction(plan, exception):
+        errors.append(f"{qid}: 업무 연결 예외의 실제 문항 구절 또는 별도 지시를 연결하세요.")
+    if not isinstance(rows, dict) or set(rows) != set(q["subquestions"]):
+        errors.append(f"{qid}: prompt_evidence에 실제 하위 질문마다 원문 인용과 범위를 연결하세요.")
+        rows = {}
+    scopes = set()
+    for task, row in rows.items():
+        if not isinstance(row, dict) or not nonempty_string(row.get("quote")) or not any(
+                c.isalnum() for c in row["quote"]):
+            errors.append(f"{qid} {task}: 실제 요구 구절(quote)이 필요합니다.")
+            continue
+        quote = row["quote"].strip()
+        scope = row.get("scope")
+        if scope not in ("personal", "fit", "application", "other"):
+            errors.append(f"{qid} {task}: 요구 범위(scope)를 확인하세요.")
+            continue
+        if "source" in row:
+            # An explicit user/enterprise instruction may supplement the prompt.
+            if not _instruction(plan, row):
+                errors.append(f"{qid} {task}: 추가 지시의 출처와 실제 지시 원문을 연결하세요.")
+                continue
+        elif quote not in prompt:
+            errors.append(f"{qid} {task}: 인용이 해당 문항 원문과 다릅니다.")
+            continue
+        if _scope_label(task) not in (None, scope):
+            errors.append(f"{qid} {task}: 하위 질문의 분류와 인용한 요구 범위가 다릅니다.")
+        compact = "".join(quote.split())
+        if scope == "fit" and not _WORK.search(compact):
+            errors.append(f"{qid} {task}: 직무나 업무와의 관련성을 요구한 원문 구절을 확인하세요.")
+        if scope == "application" and not _FUTURE.search(compact):
+            errors.append(f"{qid} {task}: 입사 후 활용·기여를 직접 요구한 구절을 확인하세요.")
+        scopes.add(scope)
+
+    if "result_only_quote" in req:
+        limit = req["result_only_quote"]
+        if (not nonempty_string(limit) or not any(c.isalnum() for c in limit) or limit not in prompt
+                or not q.get("experience_question") or q.get("reflection_required")
+                or req["company_application_required"] or scopes != {"other"}):
+            errors.append(f"{qid}: result_only_quote는 성찰·강점·업무 연결 없이 결과 자체를 묻는 경험 문항의 실제 구절이어야 합니다.")
+    if rows and all(isinstance(row, dict) and "source" in row for row in rows.values()):
+        errors.append(f"{qid}: 문항 자체에서 요구한 내용도 직접 인용하세요.")
+    label = _scope_label(q["question_type"])
+    if label in ("fit", "application") and label not in scopes and not (
+            label == "fit" and "application" in scopes):
+        errors.append(f"{qid}: {q['question_type']} 분류를 뒷받침하는 문항 요구가 없습니다.")
+    if req["company_application_required"] and not scopes.intersection({"personal", "fit", "application"}):
+        errors.append(f"{qid}: 개인 강점이나 일반 문항에 업무 연결을 필수로 지정할 원문 근거가 없습니다.")
+    return errors
+
+
+def writing_plan_errors(plan: dict[str, Any], *, legacy_scope: bool = False, archived: bool = False) -> list[str]:
     """Check declared task labels, never infer the task from free-form prose."""
     errors = []
-    if plan.get("schema_version") != 2:
+    if plan.get("schema_version") not in (2, 3):
         return errors
     for question in plan["questions"]:
         if question["action"] != "write":
@@ -438,24 +605,27 @@ def writing_plan_errors(plan: dict[str, Any]) -> list[str]:
         if requirements is None:
             errors.append(f"{identifier}: 작성 설계에 writing_requirements가 필요합니다.")
             continue
-        # A legacy label can include a trailing parenthetical list of examples.
-        labels = {"".join(re.sub(r"\([^()]*\)\s*$", "", label).split())
-                  for label in [question["question_type"], *question["subquestions"]]}
-        strength = bool(labels & {"직무강점", "직무관련강점", "직무강점및관련경험"})
-        explicit = "직무활용" in labels
+        if plan["schema_version"] == 3 and not (archived or legacy_scope):
+            errors.extend(prompt_errors(plan, question))
+        scope = answer_scope(question, legacy=legacy_scope)
         exception = "application_exception" in requirements
-        if exception and (not strength or explicit):
-            errors.append(f"{identifier}: application_exception은 별도 활용 요구가 없는 직무 강점의 범위 제한에만 씁니다.")
+        if exception and scope != "fit":
+            errors.append(f"{identifier}: application_exception은 직무 적합성 문항에서 업무 연결을 제한할 때만 씁니다.")
         if requirements["company_application_required"]:
+            if scope == "personal":
+                errors.append(f"{identifier}: 개인 강점만 묻는 문항은 company_application_required를 false로 두세요. "
+                              "직무 적합성이나 직무 활용도 요구하면 해당 하위 질문을 기록하세요.")
             continue
-        if explicit:
+        if scope == "application":
             errors.append(f"{identifier}: 직무 활용 요구는 company_application_required를 true로 두세요.")
-        elif strength and not exception:
-            errors.append(f"{identifier}: 직무 강점은 회사 활용이 필요합니다. 범위 제한이 있으면 application_exception에 출처와 원문을 기록하세요.")
+        elif scope == "fit" and not exception:
+            errors.append(f"{identifier}: 직무 적합성은 경험과 업무의 연결이 필요합니다. 입사 후 계획은 선택입니다. "
+                          "범위 제한이 있으면 application_exception에 출처와 원문을 기록하세요.")
     return errors
 
 
-def validate(checkpoint: dict[str, Any], *, for_writing: bool = False) -> list[str]:
+def validate(checkpoint: dict[str, Any], *, for_writing: bool = False, legacy_scope: bool = False,
+             archived: bool = False) -> list[str]:
     common_errors = validate_common(checkpoint)
     if common_errors:
         return common_errors
@@ -463,7 +633,7 @@ def validate(checkpoint: dict[str, Any], *, for_writing: bool = False) -> list[s
     if phase == "pre_draft":
         errors = validate_pre_draft(checkpoint)
         if for_writing and not errors:
-            errors.extend(writing_plan_errors(checkpoint))
+            errors.extend(writing_plan_errors(checkpoint, legacy_scope=legacy_scope, archived=archived))
         return errors
     if phase == "draft_review":
         return validate_draft_review(checkpoint)

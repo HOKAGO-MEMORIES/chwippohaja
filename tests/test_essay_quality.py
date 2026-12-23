@@ -342,7 +342,8 @@ class EssayQualityContractTest(unittest.TestCase):
             review['document_status'] = 'final_candidate'
             self.assertIn('memorable_line', ' '.join(run(plan, review)[1]))
             review['questions'][0]['reader_review']['memorable_line'] = body
-            self.assertEqual(run(plan, review), (0, []))
+            self.assertIn("버전 3", " ".join(run(plan, review)[1]))
+            self.assertTrue(essay_check.check_pair(plan_path, draft_path)["valid"])
             review['questions'][0]['recommended_issues'] = ['R1: 경험과 결말의 관계 보완']
             self.assertIn('권장 이슈', ' '.join(run(plan, review)[1]))
             legacy = draft_review()

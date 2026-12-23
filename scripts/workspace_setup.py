@@ -272,6 +272,77 @@ def knowledge_locations(root: Path, config: dict[str, Any]) -> dict[str, Any]:
             "evidence_root": str(knowledge / "증빙서류")}
 
 
+def indexed_target(knowledge: Path, data: dict, name: str) -> Path:
+    matches = [value for key, value in data["materials"].items()
+               if unicodedata.normalize("NFC", key) == unicodedata.normalize("NFC", name)]
+    if len(matches) != 1 or not isinstance(matches[0], str) or not matches[0].strip():
+        raise SetupError("자료 이름이 없거나 중복됨")
+    relative = Path(matches[0])
+    target = (knowledge / relative).resolve()
+    if relative.is_absolute() or not target.is_relative_to(knowledge):
+        raise SetupError("자료 경로가 자료 루트를 벗어남")
+    return target
+
+
+def essay_policy(root: Path | None) -> tuple[set[Path], dict[str, str]]:
+    """Keep the two-value interface for readers that only need global preferences."""
+    excluded, avoid, _ = essay_policy_details(root)
+    return excluded, avoid
+
+
+def essay_policy_details(root: Path | None) -> tuple[set[Path], dict[str, str], list[dict]]:
+    """Archives remain directly readable. New essays filter by resolved file, including aliases."""
+    if root is None:
+        return set(), {}, []
+    where = knowledge_locations(root, read_marker(root))
+    if not where["index"]:
+        return set(), {}, []
+    try:
+        data = json.loads(Path(where["index"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SetupError("자료 색인을 읽을 수 없습니다.") from exc
+    if (not isinstance(data, dict) or data.get("schema_version") != 1
+            or not isinstance(data.get("materials"), dict)):
+        raise SetupError("자료 색인의 schema_version과 materials를 확인하세요.")
+    policy = data.get("essay_policy", {})
+    if not isinstance(policy, dict) or policy.keys() - {"excluded", "avoid", "contextual"}:
+        raise SetupError("자료 색인의 essay_policy 설정을 확인하세요.")
+    excluded, avoid = policy.get("excluded", []), policy.get("avoid", {})
+    if (not isinstance(excluded, list) or not isinstance(avoid, dict)
+            or not all(isinstance(x, str) and x.strip()
+                       for x in [*excluded, *avoid.keys(), *avoid.values()])):
+        raise SetupError("excluded는 자료명 목록, avoid는 표기와 대안의 대응표여야 합니다.")
+    scoped = policy.get("contextual", [])
+    if not isinstance(scoped, list):
+        raise SetupError("contextual은 문맥별 표기 설정 목록이어야 합니다.")
+    for group in scoped:
+        if (not isinstance(group, dict) or set(group) != {"anchors", "avoid"}
+                or not isinstance(group["anchors"], list) or not group["anchors"]
+                or not isinstance(group["avoid"], dict) or not group["avoid"]
+                or not all(isinstance(s, str) and s.strip()
+                           for s in [*group["anchors"], *group["avoid"], *group["avoid"].values()])):
+            raise SetupError("contextual의 기준 명칭 목록과 표기 대응표를 확인하세요.")
+    # Reuse the same validated index read for all names, including decomposed Korean aliases.
+    base = Path(where["root"])
+    targets = {indexed_target(base, data, name) for name in excluded}
+    return targets, {unicodedata.normalize("NFC", k): v for k, v in avoid.items()}, scoped
+
+
+def verify_update(root: Path, target: Path, phrases: list[str]) -> int:
+    """Check saved passages without echoing personal text or creating a second copy."""
+    excluded, _ = essay_policy(root)
+    if target.resolve() in excluded or target.suffix.lower() != ".md":
+        raise SetupError("현재 쓰는 Markdown 원문에서 반영 여부를 확인하세요.")
+    try:
+        saved = unicodedata.normalize("NFC", target.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError) as exc:
+        raise SetupError("현재 자료를 UTF-8 문서로 다시 읽을 수 없습니다.") from exc
+    for number, phrase in enumerate(phrases, 1):
+        if not phrase.strip() or saved.count(unicodedata.normalize("NFC", phrase)) != 1:
+            raise SetupError(f"{number}번 확인 구절이 비었거나 누락 또는 중복됐습니다.")
+    return len(phrases)
+
+
 def resolve_material(root: Path, name: str) -> dict[str, str]:
     config = read_marker(root)
     if config is None:
@@ -285,14 +356,7 @@ def resolve_material(root: Path, name: str) -> dict[str, str]:
             data = json.loads(Path(locations["index"]).read_text(encoding="utf-8"))
             if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("materials"), dict):
                 raise ValueError("지원하지 않는 색인 형식")
-            matches = [value for key, value in data["materials"].items()
-                       if unicodedata.normalize("NFC", key) == unicodedata.normalize("NFC", name)]
-            if len(matches) != 1 or not isinstance(matches[0], str) or not matches[0].strip():
-                raise ValueError("자료 이름이 없거나 중복됨")
-            relative = Path(matches[0])
-            target = (knowledge / relative).resolve()
-            if relative.is_absolute() or not target.is_relative_to(knowledge):
-                raise ValueError("자료 경로가 자료 루트를 벗어남")
+            target = indexed_target(knowledge, data, name)
         except (OSError, ValueError, TypeError) as exc:
             raise SetupError(f"자료 색인을 사용할 수 없습니다: {exc}") from exc
     else:
@@ -659,6 +723,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     material_parser.add_argument("--root", required=True)
     material_parser.add_argument("--name", required=True, help="자료 색인의 파일명")
 
+    material_parser.add_argument("--verify-text", action="append",
+                                 help="갱신한 문서에 한 번만 나와야 하는 비민감 구절. 반복 지정 가능")
+
     integration_parser = subparsers.add_parser(
         "integration-status", help="연결 서비스 상태 확인 또는 변경"
     )
@@ -676,6 +743,8 @@ def main(argv: list[str] | None = None) -> int:
             result = discovery(resolved(args.path))
         elif args.command == "material":
             result = resolve_material(resolved(args.root), args.name)
+            if args.verify_text:
+                result["verified"] = verify_update(resolved(args.root), Path(result["path"]), args.verify_text)
         elif args.command == "profile-status":
             root = resolved(args.root)
             if args.profile_status is None:

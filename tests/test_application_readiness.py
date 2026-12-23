@@ -135,7 +135,9 @@ class ApplicationReadinessTest(unittest.TestCase):
         self.essay.write_text("첫 작성본", encoding="utf-8")
         state.select(self.root, "essay", str(self.essay), "첫 버전")
         self.documents(essay=True)
-        self.final()
+        with self.assertRaises(ValueError):
+            self.final()
+        state.stage(self.root, "writing", "valid_draft", "아직 검토 중", "application")
         new = self.essay.with_name("03_자소서.md")
         new.write_text("새 작성본", encoding="utf-8")
         state.select(self.root, "essay", str(new), "새 채택")
@@ -144,11 +146,14 @@ class ApplicationReadinessTest(unittest.TestCase):
         self.assertEqual(record["status"], "needs_review")
         with self.assertRaises(ValueError):
             self.final()
-        self.assertEqual(state.stage(self.root, "writing", "final_candidate", "자소서만 검토", "essay")["scope"], "essay")
+        with self.assertRaises(ValueError):
+            state.stage(self.root, "writing", "final_candidate", "자소서만 검토", "essay")
         previous = self.draft.read_bytes()
         revised = self.draft.with_name("04_지원서.md")
         revised.write_text(previous.decode().replace(self.essay.name, new.name), encoding="utf-8")
-        self.assertEqual(state.check_form(self.root, str(revised))["status"], "ready")
+        preview = state.check_form(self.root, str(revised))
+        self.assertEqual(preview["essay_pair"]["linked"], new.name)
+        self.assertEqual(preview["status"], "needs_review")
         self.assertEqual(state.current(self.root, "application"), self.draft)
         self.assertEqual(self.draft.read_bytes(), previous)
 
@@ -198,10 +203,129 @@ class ApplicationReadinessTest(unittest.TestCase):
         self.assertEqual(state.check_form(self.root)["status"], "not_selected")
         with self.assertRaises(ValueError):
             self.final()
-        self.assertEqual(state.stage(self.root, "writing", "final_candidate", "자소서 점검")["scope"], "essay")
+        with self.assertRaises(ValueError):
+            state.stage(self.root, "writing", "final_candidate", "자소서 점검")
+        self.assertEqual(state.stage(self.root, "writing", "valid_draft", "자소서 점검")["scope"], "essay")
         self.draft.write_text("자유양식", encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()) as output:
             code = state.main(["check-form", "--application", str(self.root), "--file", str(self.draft)])
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(output.getvalue())["status"], "needs_review")
         self.assertIsNone(state.current(self.root, "application"))
+
+    def email(self, replacements=None, *, extra=False):
+        self.documents()
+        schema = """\n제출 방식: 이메일
+메일 제목 기준: 지원 {제출일}
+## 발송 파일
+| 순번 | 파일명 기준 |
+| --- | --- |
+| 1 | 지원 {제출일}.docx |
+"""
+        body = """\n제출 방식: 이메일
+발송 예정일: 20990415
+메일 제목: 지원 20990415
+수신처 대조: 개별 안내
+발신자 표시 이름: 확인
+증빙 구성: 확인
+서명 시점: 면접 당일
+## 발송 파일
+| 순번 | 파일 경로 |
+| --- | --- |
+| 1 | 지원 20990415.docx |
+"""
+        if extra:
+            schema += "| 2 | 자유 |\n"
+            body += "| 2 | 증빙.pdf |\n"
+        for a, b in (replacements or {}).items():
+            body = body.replace(a, b)
+        for p, text in [(self.schema, schema), (self.draft, body)]:
+            p.write_text(text + "\n## 지원서\n" + p.read_text(encoding="utf-8"), encoding="utf-8")
+        state.select(self.root, "application", str(self.draft), "메일 확인")
+        return self.draft.parent / "지원 20990415.docx"
+
+    def test_email_uses_outgoing_files_and_detects_package_replacement(self):
+        file = self.email(extra=True)
+        file.write_bytes(b"draft")
+        other = file.with_name("증빙.pdf")
+        self.assertEqual(state.check_form(self.root)["status"], "needs_review")
+        other.write_bytes(b"proof")
+        check = state.check_form(self.root)
+        self.assertEqual(check["status"], "ready", check)
+        self.assertEqual(len(check["inputs"]["outgoing"]), 2)
+        self.final()
+        file.write_bytes(b"another")
+        state_now = state.status_view(self.root)
+        self.assertEqual(state_now["stages"]["writing"]["effective_status"], "needs_review")
+        self.assertNotIn("submission", state_now["stages"])
+
+    def test_email_needs_address_sender_evidence_and_signature_review(self):
+        for label in ["수신처 대조", "발신자 표시 이름", "증빙 구성", "서명 시점"]:
+            prior = {"수신처 대조": "개별 안내", "서명 시점": "면접 당일"}.get(label, "확인")
+            self.email({label + ": " + prior: label + ": 확인 필요"}).write_bytes(b"file")
+            check = state.check_form(self.root)
+            self.assertEqual(check["status"], "awaiting_user", check)
+            self.assertEqual(check["manual"], [label])
+            with self.assertRaisesRegex(ValueError, label):
+                self.final()
+
+    def test_email_reply_and_nfc_filename_check(self):
+        import unicodedata
+        file = self.email({"메일 제목: 지원 20990415": "메일 제목: 회신 유지",
+                           "지원 20990415.docx": unicodedata.normalize("NFD", "지원 20990415.docx")})
+        file.with_name(unicodedata.normalize("NFD", file.name)).write_bytes(b"document")
+        self.assertEqual(state.check_form(self.root)["status"], "needs_review")
+        source = self.schema.read_text(encoding="utf-8").replace("지원 {제출일}\n", "회신 유지\n")
+        self.schema.write_text(source, encoding="utf-8")
+        self.assertEqual(state.check_form(self.root)["status"], "ready")
+
+    def test_email_wrong_date_subject_count_name_and_private_value(self):
+        for substitutions in [
+            {"20990415": "20990230"}, {"메일 제목: 지원": "메일 제목: 기타"},
+            {"발송 예정일: 20990415": "발송 예정일: 20990416"},
+            {"지원 20990415.docx": "다른.docx"}, {"제출 방식: 이메일": ""},
+            {"개별 안내": "private@example.com"}, {"| 1 | 지원": "| 2 | 지원"},
+        ]:
+            self.email(substitutions).write_bytes(b"document")
+            (self.draft.parent / "다른.docx").write_bytes(b"document")
+            check = state.check_form(self.root)
+            self.assertEqual(check["status"], "needs_review", (substitutions, check))
+            self.assertNotIn("private@example.com", json.dumps(check))
+
+    def test_free_email_names_never_accept_internal_records(self):
+        import os
+        review = self.root / "03_검토기록/자료.검증.json"
+        review.parent.mkdir()
+        review.write_text("{}", encoding="utf-8")
+        copy = self.draft.with_name("복사본.pdf")
+        copy.write_text("## 입력 계획\n| 비공개 |", encoding="utf-8")
+        working = self.draft.with_name("01_설계.md")
+        working.write_text("기록", encoding="utf-8")
+        for bad in (self.draft, self.schema, review, copy, working):
+            value = os.path.relpath(bad, self.draft.parent)
+            self.email({"증빙.pdf": value}, extra=True).write_bytes(b"doc")
+            check = state.check_form(self.root)
+            self.assertEqual(check["status"], "needs_review", bad)
+            self.assertIn("작업용", str(check["issues"]))
+            self.assertNotIn("비공개", str(check))
+            with self.assertRaises(ValueError):
+                self.final()
+
+    def test_requested_markdown_can_be_sent_but_not_an_essay_checkpoint(self):
+        file = self.email({"증빙.pdf": "작품.md"}, extra=True)
+        file.write_bytes(b"document")
+        self.schema.write_text(self.schema.read_text(encoding="utf-8").replace("| 2 | 자유 |", "| 2 | 작품.md |"),
+                               encoding="utf-8")
+        item = file.with_name("작품.md")
+        item.write_text("# 제출 작품", encoding="utf-8")
+        self.assertEqual(state.check_form(self.root)["status"], "ready")
+        item.write_text("<!-- chwippohaja:essay-checkpoint:start -->", encoding="utf-8")
+        self.assertEqual(state.check_form(self.root)["status"], "needs_review")
+
+    def test_email_file_must_exist_and_cannot_be_counted_twice(self):
+        path = self.email()
+        self.assertEqual(state.check_form(self.root)["status"], "needs_review")
+        path.write_bytes(b"")
+        self.assertEqual(state.check_form(self.root)["status"], "needs_review")
+        self.email({"증빙.pdf": path.name}, extra=True).write_bytes(b"file")
+        self.assertEqual(state.check_form(self.root)["status"], "needs_review")

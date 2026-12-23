@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check one essay plan and draft pair without any shared run state.
+"""Check a plan and draft. Only final delivery records a per-draft receipt.
 
 Every invocation names its own files, so parallel work on different
 applications never interferes. This replaces the former Codex hook runner.
@@ -14,8 +14,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from essay_rules import check_answers, has_answer_text, load_rules, split_heading, validate_rules
-from validate_essay_checkpoint import load_checkpoint, validate
+if __package__:
+    from .essay_rules import check_answers, has_answer_text, load_rules, split_heading, validate_rules
+    from .validate_essay_checkpoint import answer_scope, load_checkpoint, validate
+else:
+    from essay_rules import check_answers, has_answer_text, load_rules, split_heading, validate_rules
+    from validate_essay_checkpoint import answer_scope, load_checkpoint, validate
 
 
 VALID_DOCUMENT_STATUSES = {"valid_draft", "partial_draft", "final_candidate"}
@@ -41,12 +45,13 @@ def parse_limit(raw: str) -> dict[str, str | int | None]:
 
 
 def validate_checkpoint_file(path: Path, phase: str, *,
-                             for_writing: bool = False) -> tuple[dict[str, Any] | None, list[str]]:
+                             for_writing: bool = False, legacy_scope: bool = False, archived: bool = False
+                             ) -> tuple[dict[str, Any] | None, list[str]]:
     if not path.is_file():
         return None, [f"파일이 없습니다: {path}"]
     try:
         checkpoint = load_checkpoint(path.read_text(encoding="utf-8"))
-        errors = validate(checkpoint, for_writing=for_writing)
+        errors = validate(checkpoint, for_writing=for_writing, legacy_scope=legacy_scope, archived=archived)
     except (OSError, UnicodeError, ValueError, TypeError, KeyError) as exc:
         return None, [str(exc)]
     if checkpoint.get("phase") != phase:
@@ -81,10 +86,11 @@ def check_plan(plan: Path, limits: list[dict[str, Any]] | None = None) -> dict[s
 
 def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = None,
                rules: dict[str, Any] | None = None, *,
-               require_final_candidate: bool = False) -> dict[str, Any]:
+               require_final_candidate: bool = False, legacy_scope: bool = False, archived: bool = False) -> dict[str, Any]:
     errors: list[str] = []
     # Intermediate checks can reopen older pairs without rewriting the saved plan.
-    pre_checkpoint, pre_errors = validate_checkpoint_file(plan, "pre_draft", for_writing=require_final_candidate)
+    pre_checkpoint, pre_errors = validate_checkpoint_file(plan, "pre_draft", for_writing=require_final_candidate,
+                                                         legacy_scope=legacy_scope, archived=archived)
     errors.extend(f"작성 설계: {item}" for item in pre_errors)
 
     draft_checkpoint, draft_errors = validate_checkpoint_file(draft, "draft_review")
@@ -94,8 +100,8 @@ def check_pair(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = No
     if draft_checkpoint and require_final_candidate:
         if draft_checkpoint.get("document_status") != "final_candidate":
             errors.append("제출 후보 검사에는 final_candidate 상태가 필요합니다.")
-        if draft_checkpoint.get("schema_version") != 2:
-            errors.append("제출 후보 검사에는 본문 독해 근거를 기록하는 schema_version 2가 필요합니다.")
+        if draft_checkpoint.get("schema_version") not in (2, 3):
+            errors.append("제출 후보 검사에는 본문 독해 근거를 기록하는 schema_version 2 이상이 필요합니다.")
     if (pre_checkpoint and draft_checkpoint
             and pre_checkpoint.get("schema_version") != draft_checkpoint.get("schema_version")):
         errors.append("작성 설계와 자소서의 체크포인트 schema_version이 다릅니다. 같은 버전으로 검토해야 합니다.")
@@ -197,8 +203,10 @@ def writing_review_errors(plan: dict[str, Any], draft: dict[str, Any], answers: 
         quote = review.get("application_quote")
         if requirements["company_application_required"] or quote:
             if not has_answer_text(quote) or quote.strip() not in units:
-                errors.append(f"{identifier}: application_quote에 회사 활용을 설명하는 본문 한 문장이나 한 줄을 인용하세요.")
-        if draft["schema_version"] != 2:
+                evidence = {"fit": "경험과 직무의 관련성", "application": "입사 후 맡을 일과 구체적 행동"}
+                target = evidence.get(answer_scope(question), "기록한 업무 연결")
+                errors.append(f"{identifier}: application_quote에 {target}을 보여 주는 본문 한 문장이나 한 줄을 인용하세요.")
+        if draft["schema_version"] not in (2, 3):
             continue
         for issue in review.get("issues", []):
             if issue["status"] != "resolved" or (not require_recheck and "recheck_quote" not in issue):
@@ -221,9 +229,10 @@ def resolve_limits(checkpoint: dict[str, Any], limits: list[dict[str, Any]] | No
 
 
 def check_body(plan: Path, draft: Path, limits: list[dict[str, Any]] | None = None,
-               rules: dict[str, Any] | None = None) -> dict[str, Any]:
+               rules: dict[str, Any] | None = None, *, legacy_scope: bool = False, archived: bool = False) -> dict[str, Any]:
     """Inspect raw answer blocks before review records exist; never certify content."""
-    checkpoint, errors = validate_checkpoint_file(plan, "pre_draft", for_writing=True)
+    checkpoint, errors = validate_checkpoint_file(plan, "pre_draft", for_writing=True, legacy_scope=legacy_scope,
+                                                  archived=archived)
     result: dict[str, Any] = {"counts": [], "style_totals": None, "style_blocks": []}
     if checkpoint and not errors:
         limits = resolve_limits(checkpoint, limits, rules or {})
@@ -270,7 +279,7 @@ def reader_quote_errors(draft_checkpoint: dict[str, Any], answers: dict[str, str
             continue
         review = question.get("reader_review")
         heading, prose = split_heading(answers.get(question["id"], ""))
-        if draft_checkpoint.get("schema_version") == 2 and review.get("choices"):
+        if draft_checkpoint.get("schema_version") in (2, 3) and review.get("choices"):
             units = quote_units(prose) | {heading}
             for index, choice in enumerate(review["choices"]):
                 if choice["recheck_quote"].strip() not in units:
@@ -319,6 +328,18 @@ def main(argv: list[str] | None = None) -> int:
         by_id = {identifier: {"id": identifier, "min": 0, "max": None}
                  for identifier in (question_ids(checkpoint) if checkpoint else [])}
         by_id.update({item["id"]: {"id": item["id"], "min": 0, "max": None} for item in args.limit})
+        bound = (checkpoint and checkpoint.get("schema_version") == 3 and args.draft
+                 and (args.require_final_candidate or
+                      (args.body_only and checkpoint.get("document_status") == "ready_full")))
+        if bound:
+            if __package__:
+                from . import essay_flow
+            else:
+                import essay_flow
+            result = essay_flow.delivery_check(args.plan, args.draft, args.rules, args.limit,
+                                               body_only=args.body_only)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["valid"] else 2
         rules = load_rules(args.rules, list(by_id)) if args.rules else {}
         by_id.update({item["id"]: item for item in limits_from_rules(rules)})
         by_id.update({item["id"]: item for item in args.limit})
@@ -330,7 +351,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = check_pair(args.plan, args.draft, limits, rules,
                                 require_final_candidate=args.require_final_candidate)
-    except (OSError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
+            if args.require_final_candidate:
+                result["errors"].append("기존 버전은 일반 검사로 열람하세요. 새 제출 후보에는 버전 3과 검토 기록이 필요합니다.")
+                result["valid"] = False
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, IndexError, AttributeError) as exc:
         result = {"valid": False, "errors": [str(exc)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["valid"] else 2

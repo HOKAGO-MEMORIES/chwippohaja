@@ -344,14 +344,20 @@ class WorkflowRegressions(unittest.TestCase):
                                       'basis': '명사형 소제목을 쓰고 문항 1의 개선 과정과 결과를 설명한다.'}
         q1['detail_selection']=['문제와 변경 결과를 남기고 불필요한 구현 상세를 덜어냄']
         q1['evidence_map']=[{'subquestion':q1['subquestions'][0], 'source':'공통자료/사례.md#F1', 'claim':'문제 판단과 구조 개선 및 검증'}]
+        plan['sources']={'공통자료/사례.md#F1': {'file':'material:사례.md', 'quote':'악기 바코드 조회'}}
+        q1['prompt']='개선한 경험을 쓰세요.'
+        q1['prompt_evidence']={q1['subquestions'][0]: {'quote':q1['prompt'], 'scope':'other'}}
+        q1['selection']={'mode':'fixed','reason':'지정된 개선 경험','candidates':[
+            {'event':'악기 바코드 조회','source':'공통자료/사례.md#F1'}]}
         q2=copy.deepcopy(q1)
+        q2['prompt']='소통한 경험을 쓰세요.'
         q2.update({'id':'2','question_type':'소통','subquestions':['어떻게 의견을 조율했는가'],
                    'action':'defer','material_fit':'missing','material_fit_reason':'확인된 소통 경험이 없음',
                    'evidence':[],'evidence_map':[], 'missing_information':['실제 의견 조율 경험'],
                    'follow_up_questions':['다른 의견을 어떻게 조율했나요?']})
         plan['questions'].append(q2)
         review.update(draft_review())
-        review['schema_version']=2
+        review.update(schema_version=3, reader_rubric_required=True)
         review['questions'][0]['reader_review']={'summary':brief(),'question_fit':'문제 판단과 구조 변경 및 결과를 설명함','issues':[]}
         review['document_status']='partial_draft'
         review['questions'][0]['answer_evidence']=[{'source':'공통자료/사례.md#F1','quote':'문제를 확인하고 구조를 바꾼 뒤 결과를 검증했습니다.'}]
@@ -369,7 +375,10 @@ class WorkflowRegressions(unittest.TestCase):
         q2.update({'action':'write','material_fit':'direct','material_fit_reason':'사용자가 대화와 합의 행동을 확인함',
                    'evidence':['사용자가 확인한 조율 사례'], 'missing_information':[], 'follow_up_questions':[],
                    'evidence_map':[{'subquestion':q2['subquestions'][0],'source':'공통자료/사례.md#F2','claim':'각자의 기준을 확인하고 합의안을 검증함'}]})
+        plan['sources']['공통자료/사례.md#F2'] = {'file':'material:사례.md', 'quote':'기준 조율'}
+        q2['selection']['candidates']=[{'event':'기준 조율','source':'공통자료/사례.md#F2'}]
         q2['writing_requirements']['basis'] = '명사형 소제목을 쓰고 문항 2의 실제 소통 경험을 설명한다.'
+        q2['prompt_evidence']={q2['subquestions'][0]: {'quote':q2['prompt'], 'scope':'other'}}
         q2['writing_brief']={'direct_answer':'서로의 기준을 확인해 합의안을 함께 검증했다.',
                              'context':'팀원마다 합의 기준이 달랐다.',
                              'judgment_action':'각자의 기준을 묻고 합의안을 함께 확인했다.',

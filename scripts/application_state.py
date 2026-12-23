@@ -170,7 +170,26 @@ def check_form(application: Path, raw: str | None = None) -> dict:
     except (OSError, ValueError, RuntimeError):
         return {"status": "needs_review", "issues": ["지원서 작성본의 위치·선택 이후 변경을 확인하세요."],
                 "manual": [], "inputs": {}}
-    return form_review(application, draft, lambda: current(application, "essay"))
+    review = form_review(application, draft, lambda: current(application, "essay"))
+    if "essay" in review["inputs"]:
+        try:
+            review["material_changes"] = []
+            review["inputs"]["essay_receipt"] = essay_receipt(application, changes=review["material_changes"])
+        except (OSError, ValueError, RuntimeError):
+            review["issues"].append("채택 자소서 제출 후보 검사 대기")
+            review["status"] = "needs_review"
+    return review
+
+
+def essay_receipt(application: Path, *, changes=None) -> str:
+    if __package__:
+        from .essay_flow import verified
+    else:
+        from essay_flow import verified
+    essay = current(application, "essay")
+    if essay is None:
+        raise ValueError("채택 자소서가 없습니다.")
+    return verified(essay, changes=changes)
 
 
 def stage(application: Path, name: str, status: str, evidence: str, scope: str | None = None) -> dict:
@@ -187,6 +206,8 @@ def stage(application: Path, name: str, status: str, evidence: str, scope: str |
         record["scope"] = scope
         if status in {"valid_draft", "final_candidate"} and not current(application, scope):
             raise ValueError("이 작성 범위의 기준 파일을 먼저 선택하세요.")
+        if scope == "essay" and status == "final_candidate":
+            record["essay_receipt"] = essay_receipt(application)
         if scope == "application":
             review = check_form(application)
             if status == "final_candidate" and review["status"] != "ready":
@@ -286,6 +307,10 @@ def status_view(application: Path) -> dict:
                 uses_rules = scope != "application" or "essay" in record.get("form_inputs", {})
                 rules = writing_inputs(application) if uses_rules else {}
                 unchanged = unchanged and record.get("validation_inputs", {}) == rules
+                if scope != "application" and record["status"] == "final_candidate":
+                    record["material_changes"] = []
+                    unchanged = unchanged and bool(record.get("essay_receipt")) and (
+                        record["essay_receipt"] == essay_receipt(application, changes=record["material_changes"]))
                 if scope == "application" or (not scope and "application" in state["current_artifacts"]):
                     review = state["form_readiness"]
                     unchanged = unchanged and record.get("form_inputs") == review["inputs"]
